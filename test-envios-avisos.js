@@ -649,15 +649,15 @@ test("el IVA se desglosa SIN alterar el total", () => {
 test("el IVA del carrito y el del servidor usan la misma tasa", () => {
   const fs = require("fs");
   const app = fs.readFileSync("assets/js/app.js", "utf8");
-  /* Anclado a inicio de línea con la indentación de una propiedad: el
-     comentario de arriba de CFG menciona `ivaIncluido:false` como ejemplo, y
-     una regex suelta lo lee a él en vez de al valor real. */
-  const mTasa = app.match(/^ {2}ivaTasa:\s*(\d+)/m);
-  const mOn = app.match(/^ {2}ivaIncluido:\s*(true|false)/m);
-  assert.ok(mTasa && mOn, "app.js no declara ivaTasa/ivaIncluido");
-  const tasaServidor = Math.round(parseFloat(process.env.IVA_TASA || "0.16") * 100);
+  assert.match(app, /^ {2}ivaTasa:\s*IVA_TASA_PORCENTAJE,/m);
+  assert.match(app, /^ {2}ivaIncluido:\s*IVA_INCLUIDO,/m);
+  const datos = fs.readFileSync("assets/js/catalogo-datos.js", "utf8");
+  const mTasa = datos.match(/^export const IVA_TASA_PORCENTAJE = ([\d.]+);$/m);
+  const mOn = datos.match(/^export const IVA_INCLUIDO = (true|false);$/m);
+  assert.ok(mTasa && mOn, "faltan los valores de IVA generados");
+  const tasaServidor = parseFloat(process.env.IVA_TASA || "0.16") * 100;
   const onServidor = process.env.PRECIOS_LLEVAN_IVA !== "false";
-  assert.strictEqual(parseInt(mTasa[1], 10), tasaServidor,
+  assert.strictEqual(Number(mTasa[1]), tasaServidor,
     "la tasa de IVA del carrito no coincide con la del servidor");
   assert.strictEqual(mOn[1] === "true", onServidor,
     "el carrito y el servidor no coinciden en si los precios llevan IVA");
@@ -798,8 +798,13 @@ test("los documentos internos NO se publican en el sitio", () => {
   assert.strictEqual(faltan.length, 0,
     `_config.yml no excluye: ${faltan.join(", ")} — serían públicos en valquiriainc.com`);
 
+  /* Web 2.0 · Fase 1.1: la regla que mantiene local el plan de hardening vive
+     en .gitignore (versionado), no solo en .git/info/exclude de una máquina.
+     Así un clon limpio comprueba lo mismo aunque el archivo no exista. */
   const planLocal = "docs/HARDENING_PLAN.md";
-  assert.ok(fs.existsSync(planLocal), `${planLocal} debe permanecer local`);
+  const fuenteRegla = execFileSync("git", ["check-ignore", "--no-index", "-v", "--", planLocal],
+    { encoding: "utf8" }).split(":")[0];
+  assert.strictEqual(fuenteRegla, ".gitignore", `${planLocal} debe ignorarse desde .gitignore versionado`);
   const planVersionado = execFileSync(
     "git", ["ls-files", "--", planLocal], { encoding: "utf8" }
   ).trim();
@@ -854,11 +859,18 @@ test("el umbral de envío gratis es el mismo en los CINCO lugares donde vive", (
   });                                                     // "1,000.00"
   const enPesosCorto = Math.round(enElMotor / 100).toLocaleString("en-US"); // "1,000"
 
+  /* Web 2.0 · Fase 1.1 (M3): el carrito ya no lleva un literal. Toma el
+     umbral del catálogo generado desde quote-engine.js; se comprueba que lo
+     conecte así y que el generado coincida con el motor. */
   const app = fs.readFileSync("assets/js/app.js", "utf8");
-  const m = app.match(/envioGratisDesde:\s*(\d+)/);
-  assert.ok(m, "no se encontró envioGratisDesde en app.js");
-  assert.strictEqual(parseInt(m[1], 10), enElMotor,
-    "el carrito usa un umbral distinto del motor");
+  assert.ok(/envioGratisDesde:\s*ENVIO_GRATIS_DESDE\b/.test(app),
+    "el carrito no toma el umbral del catálogo generado");
+  assert.ok(!/envioGratisDesde:\s*\d/.test(app), "volvió un umbral literal al carrito");
+  const datos = fs.readFileSync("assets/js/catalogo-datos.js", "utf8");
+  const generado = parseInt((datos.match(/ENVIO_GRATIS_DESDE = (\d+)/) || [])[1], 10);
+  if (!process.env.ENVIO_GRATIS_DESDE_CENTAVOS) {
+    assert.strictEqual(generado, enElMotor, "el carrito usa un umbral distinto del motor");
+  }
 
   const cot = calcularCotizacion([{ sku: "ValEnd", cantidad: 1 }]);
   assert.ok(cot.envio.umbral_envio_gratis.includes(enPesos),

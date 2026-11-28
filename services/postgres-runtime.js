@@ -6,7 +6,7 @@ const crypto = require("node:crypto");
 const { createPool } = require("../db/pool");
 const { testDatabaseUrl, assertDisposableTestDatabase } = require("../db/test-target");
 const domain = require("./commerce");
-const { getOrder } = require("./orders");
+const { getOrder, checkoutPorIdempotencia } = require("./orders");
 const { reservationLimits } = require("./inventory");
 const { getProductoPorSku } = require("../catalog.js");
 const { centavosAPesos } = require("../quote-engine.js");
@@ -95,6 +95,28 @@ function createRuntime() {
       stock_declarado: row.on_hand, vendido_en_esta_sesion: row.sold, apartado_ahora: row.held,
       disponible: Math.max(0, row.on_hand - row.held), agotado: row.on_hand <= row.held }));
   }
+  // Misma derivación que TX1. El UUID y la clave pública quedan fuera de la base y los logs.
+  const keyFor = (identity, key) => crypto.createHmac("sha256", settings.key)
+    .update(JSON.stringify([identity, key])).digest("hex");
+
+  async function recoverCheckout({ items, identity, buyer, idempotencyKey }) {
+    await ready();
+    const intento = await checkoutPorIdempotencia(pool, keyFor(identity, idempotencyKey), settings.key);
+    if (!intento) return null;
+    const order = await getOrder(pool, intento.folio);
+    if (!order) throw unavailable();
+    const lineas = order.items.map(i => `${i.sku}:${i.quantity}`).sort();
+    const solicitadas = items.map(i => `${i.sku}:${i.cantidad}`).sort();
+    const direccion = order.shipping_address || {};
+    const guardados = [order.buyer_name, order.buyer_phone, order.buyer_email,
+      direccion.cp, direccion.direccion, direccion.referencias || ""];
+    const recibidos = [buyer.nombre, buyer.whatsapp, buyer.email, buyer.cp, buyer.direccion, buyer.referencias || ""];
+    if (JSON.stringify(lineas) !== JSON.stringify(solicitadas) || JSON.stringify(guardados) !== JSON.stringify(recibidos)) {
+      return { conflict: true };
+    }
+    const terminal = ["approved", "rejected", "cancelled", "refunded", "charged_back"].includes(order.payment_state);
+    return { ...intento, terminal };
+  }
   async function prepare({ cot, identity, buyer, idempotencyKey, shipping, expiresAt, folio }) {
     await ready();
     const quote = { currency: "MXN", lines: cot.lineas.map(line => ({ sku: line.sku,
@@ -103,8 +125,7 @@ function createRuntime() {
     subtotalCentavos: cot._raw.subtotal_centavos, shippingCentavos: shipping.desglose.envio_centavos,
     totalCentavos: shipping.desglose.total_centavos };
     // El visitante y la llave pública sólo aparecen en HMAC, nunca en filas ni logs.
-    const key = idempotencyKey ? crypto.createHmac("sha256", settings.key)
-      .update(JSON.stringify([identity, idempotencyKey])).digest("hex") : undefined;
+    const key = idempotencyKey ? keyFor(identity, idempotencyKey) : undefined;
     return domain.prepare(pool, { quote, identity, buyer: { name: buyer.nombre, phone: buyer.whatsapp,
       email: buyer.email, shippingAddress: { cp: buyer.cp, direccion: buyer.direccion, referencias: buyer.referencias || "" } },
     hashKey: settings.key, folio, idempotencyKey: key, limits: reservationLimits() }, { shipping, expiresAt });
@@ -165,8 +186,8 @@ function createRuntime() {
     persistencia: { ...state, paid_unallocated_count: money.paid_unallocated_count,
       pool_total: pool.totalCount, pool_idle: pool.idleCount, pool_waiting: pool.waitingCount } };
   }
-  return { MESSAGE, UNCERTAIN_MESSAGE, ready, inventory, prepare, reconcile, read, publicOrder, admin, state,
-    claimPreference: id => domain.claimPreference(pool, id),
+  return { MESSAGE, UNCERTAIN_MESSAGE, ready, inventory, prepare, recoverCheckout, reconcile, read, publicOrder, admin, state,
+    claimPreference: (id, options) => domain.claimPreference(pool, id, options),
     attachPreference: (leased, data) => domain.attachPreference(pool, leased, data),
     failPreference: (leased, definitive) => domain.failPreference(pool, leased, definitive),
     drain: deliver => domain.drainOutbox(pool, deliver), close: async () => pool?.end() };

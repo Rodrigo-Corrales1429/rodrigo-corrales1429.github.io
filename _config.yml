@@ -59,6 +59,8 @@ exclude:
   - identidad.js
   - almacen.js
   - pagos.js
+  - pedidos-retencion.js
+  - verifier-asesor.js
   - catalog.js
   - productos.json
   - package.json
@@ -73,6 +75,7 @@ exclude:
   - playwright.config.js
   - test-results
   - playwright-report
+  - node_modules
   - test-quote-engine.js
   - test-tools-dispatcher.js
   - test-impresion3d.js
@@ -86,6 +89,12 @@ exclude:
   - test-persistence.js
   - test-domain-services.js
   - test-postgres-commerce.js
+  - test-carrito-sync.js
+  - test-catalogo-canonico.js
+  - test-checkout-legacy.js
+  - test-checkout-intento.js
+  - test-shipping-brain.js
+  - test-verifier-asesor.js
 
   # Plantilla de configuración: no lleva valores reales, pero enumera cada
   # variable de entorno que existe. No hace falta publicarla.

@@ -15,7 +15,12 @@ module.exports = defineConfig({
     headless: true,
     reducedMotion: "reduce",
     trace: "retain-on-failure",
-    screenshot: "only-on-failure"
+    screenshot: "only-on-failure",
+    serviceWorkers: "block",
+    ignoreHTTPSErrors: !!process.env.VQ_E2E_TLS_CERT
   },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }]
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    ...(process.env.VQ_E2E_TLS_CERT ? [{ name: "webkit", use: { browserName: "webkit" } }] : [])
+  ]
 });

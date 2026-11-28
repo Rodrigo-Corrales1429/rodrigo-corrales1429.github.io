@@ -786,7 +786,7 @@ function empaque(px, py, pz) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   6 · LÁMPARA VOXEL — Valquiria Lux
+   6 · LÁMPARA VOXEL — Valquiria Llum (antes Lux)
    ───────────────────────────────────────────────────────────────────────────
    La misma campana de siempre, reconstruida en 8-bit: la superficie de
    revolución se cuantiza a una rejilla de cubos y cada voxel queda separado

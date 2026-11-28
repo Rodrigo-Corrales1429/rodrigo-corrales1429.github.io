@@ -3,7 +3,8 @@
 const assert = require("node:assert/strict");
 const http = require("node:http");
 const crypto = require("node:crypto");
-const { spawn } = require("node:child_process");
+const { fork } = require("node:child_process");
+const { once } = require("node:events");
 const path = require("node:path");
 const fs = require("node:fs/promises");
 const os = require("node:os");
@@ -14,7 +15,7 @@ const { config, providerObservation } = require("./services/postgres-runtime");
 const uncertainMessage = "No pudimos confirmar el estado de tu intento de pago. Para evitar un posible cobro duplicado, no vuelvas a pagar por ahora. Conservamos el intento para conciliación.";
 function assertUncertain(result) {
   assert.equal(result.status, 503);
-  assert.deepEqual(result.body, { error: uncertainMessage });
+  assert.deepEqual(result.body, { error: uncertainMessage, estado_intento: "incierto" });
   assert.doesNotMatch(JSON.stringify(result.body), /uncertain|creating|payment_attempts|stack|pref-|recover-key|mp_http|unos minutos|estamos verificando/i);
 }
 
@@ -35,12 +36,9 @@ const listen = server => new Promise((resolve, reject) => {
   server.once("error", reject).listen(0, "127.0.0.1", () => resolve(server.address().port));
 });
 async function start(extra, mpUrl) {
-  const probe = http.createServer();
-  const port = await listen(probe);
-  await new Promise(resolve => probe.close(resolve));
-  const child = spawn(process.execPath, [path.join(__dirname, "server.js")], {
+  const child = fork(path.join(__dirname, "e2e/fixtures/backend-configurable.cjs"), {
     cwd: __dirname,
-    env: { PATH: process.env.PATH, NODE_ENV: "test", PORT: String(port), PERSISTENCIA: "postgres",
+    env: { PATH: process.env.PATH, NODE_ENV: "test", PORT: "0", PERSISTENCIA: "postgres",
       TEST_DATABASE_URL: process.env.TEST_DATABASE_URL, DATABASE_TLS: "disable",
       COMMERCE_HMAC_KEY: hashKey, MP_ACCOUNT_ID: "test-account", MP_ENVIRONMENT: "sandbox",
       GEMINI_API_KEY: "sintetica-no-se-usa", MP_ACCESS_TOKEN: "sintetico-no-real",
@@ -48,7 +46,7 @@ async function start(extra, mpUrl) {
       LEADS_TOKEN: adminToken, RATE_LIMIT_PAGO_POR_MINUTO: "1000",
       RATE_LIMIT_PAGO_POR_DIA: "10000", RATE_LIMIT_ADMIN_POR_MINUTO: "1000",
       RATE_LIMIT_PULSO_POR_MINUTO: "1000", DB_CONNECT_TIMEOUT_MS: "300",
-      ...extra }, stdio: ["ignore", "pipe", "pipe"]
+      ...extra }, stdio: ["ignore", "pipe", "pipe", "ipc"]
   });
   let logs = "";
   child.stdout.on("data", b => { logs += b; });
@@ -61,7 +59,11 @@ async function start(extra, mpUrl) {
     await new Promise(r => setTimeout(r, 40));
   }
   if (!base) { child.kill("SIGKILL"); throw new Error("Servidor no anunció el puerto"); }
-  return { base, logs: () => logs, stop: async () => {
+  return { base, logs: () => logs, configurar: async habilitado => {
+    const ack = once(child, "message");
+    child.send(habilitado);
+    assert.deepEqual((await ack)[0], { habilitado });
+  }, stop: async () => {
     if (child.exitCode !== null) return;
     await new Promise(resolve => { child.once("exit", resolve); child.kill("SIGTERM"); });
   } };
@@ -259,14 +261,24 @@ async function main() {
       const data = input();
       const result = await checkout(app, data, "failed-key-0001");
       assert.equal(result.status, 503);
+      assert.equal(result.body.estado_intento, "terminal");
+      assert.equal(result.body.intento_confirmado, "failed-key-0001");
       assert.doesNotMatch(result.body.error, /posible cobro duplicado|Conservamos el intento/);
       assert.equal((await pool.query("SELECT state FROM payment_attempts")).rows[0].state, "failed");
       assert.equal((await pool.query("SELECT state FROM inventory_reservations")).rows[0].state, "released");
       assert.equal(await count("inventory_movements"), 0);
       const retry = await checkout(app, data, "failed-key-0001");
       assert.equal(retry.status, 503);
+      assert.equal(retry.body.estado_intento, "terminal");
+      assert.equal(retry.body.intento_confirmado, "failed-key-0001");
       assert.doesNotMatch(retry.body.error, /posible cobro duplicado|Conservamos el intento/);
       assert.equal(preferences, 1);
+      preferenceMode = 200;
+      const nueva = await checkout(app, data, "new-after-failed-key-0001");
+      assert.equal(nueva.status, 200);
+      assert.equal(preferences, 2);
+      assert.equal(await count("orders"), 2);
+      assert.equal(await count("payments"), 0);
     });
     await reset(); app = await boot();
     await test("fallo TX2/restart: intento uncertain durable, cero POST ciego/segunda preferencia", async () => {
@@ -467,6 +479,70 @@ async function main() {
       const keys = JSON.stringify((await pool.query(`SELECT r.identity_hash,a.idempotency_key_hash,a.request_fingerprint
         FROM inventory_reservations r JOIN payment_attempts a ON a.order_id=r.order_id`)).rows);
       assert.doesNotMatch(keys, new RegExp(data.visitante)); assert.doesNotMatch(keys, /checkout-repeated-0001/);
+    });
+    await reset(); app = await boot();
+    await test("Gate C: SQL recupera el resultado registrado por clave aunque cambie el stock", async () => {
+      const data = input();
+      const key = "checkout-snapshot-repeat-01";
+      const original = await checkout(app, data, key);
+      assert.equal(original.status, 200);
+      await pool.query("UPDATE inventory SET on_hand=0 WHERE sku='ValEnd'");
+      assert.deepEqual(await checkout(app, data, key), original);
+      assert.equal(await count("orders"), 1);
+      assert.equal(preferences, 1);
+    });
+    await reset(); app = await boot();
+    await test("F2 SQL: respuesta perdida, token retirado y reinicio recuperan la orden exacta sin otro POST", async () => {
+      const data = input();
+      const key = "sql-lost-response-0001";
+      let original;
+      const proxy = http.createServer(async (req, res) => {
+        for await (const _ of req) { /* El cliente ya envió la solicitud. */ }
+        original = await checkout(app, data, key);
+        res.destroy();
+      });
+      const port = await listen(proxy);
+      try {
+        await assert.rejects(() => fetch(`http://127.0.0.1:${port}/api/pago`, {
+          method: "POST", body: JSON.stringify(data), signal: AbortSignal.timeout(5_000)
+        }));
+      } finally {
+        await new Promise(resolve => { proxy.close(resolve); proxy.closeAllConnections(); });
+      }
+      assert.equal(original.status, 200);
+      await app.configurar(false);
+      assert.deepEqual(await checkout(app, data, key), original);
+      const invalid = await checkout(app, { ...data, comprador: {} }, key);
+      assert.equal(invalid.status, 400);
+      assert.equal(invalid.body.intento_confirmado, undefined);
+      assert.equal((await checkout(app, { ...data, items: [{ sku: "ValEnd", cantidad: 2 }] }, key)).status, 409);
+      await stop(app);
+      app = await boot({ MP_ACCESS_TOKEN: "" });
+      assert.deepEqual(await checkout(app, { ...data, recuperar_intento: true }, key), original);
+      await app.configurar(true);
+      assert.deepEqual(await checkout(app, data, key), original);
+      assert.equal(await count("orders"), 1);
+      assert.equal(preferences, 1);
+      assert.equal(await count("payments"), 0);
+    });
+    await reset(); app = await boot();
+    await test("F2 SQL: ausencia en consulta y vencimiento pendiente no afirman terminal ni crean otra orden", async () => {
+      const data = input(), key = "sql-empty-and-expired-0001";
+      await app.configurar(false);
+      assertUncertain(await checkout(app, data, key));
+      await app.configurar(true);
+      assertUncertain(await checkout(app, { ...data, recuperar_intento: true }, key));
+      assert.equal(await count("orders"), 0);
+      assert.equal(preferences, 0);
+      const folio = await successful(app, data, key);
+      await pool.query("UPDATE payment_attempts SET expires_at=clock_timestamp()-interval '1 second'");
+      const r = await checkout(app, { ...data, recuperar_intento: true }, key);
+      assert.equal(r.status, 503);
+      assert.equal(r.body.intento_confirmado, undefined);
+      assert.equal(preferences, 1);
+      assert.equal(await count("orders"), 1);
+      assert.equal(await count("payments"), 0);
+      assert.equal((await row(folio)).payment_state, "pending");
     });
     await reset(); app = await boot();
     await test("reintento sin header después de TTL de reserva conserva intent/preferencia vigente", async () => {

@@ -2,13 +2,16 @@
 <html lang="es-MX">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Modelos dentales para práctica | Catálogo Valquiria</title>
 <meta name="description" content="Catálogo de dientes y modelos dentales didácticos para endodoncia, pulpotomía y entrenamiento odontológico. Compra y mayoreo en México.">
 <meta name="robots" content="index,follow,max-image-preview:large">
 <meta name="theme-color" content="#060606">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self' https://wa.me; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://rodrigo-corrales1429-github-io.onrender.com; upgrade-insecure-requests">
+<!-- GENERADO por scripts/generar-catalogo.js desde productos.json y la plantilla scripts/plantillas/catalogo.html. NO EDITAR A MANO. -->
+<!-- Sin escena 3D: esta CSP no habilita WebAssembly ni URLs de objeto. El
+     único bloque en línea es el JSON-LD; su hash lo calcula el generador. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self' https://wa.me; script-src 'self' 'sha256-9ERVWrMSGF0GzPpKq2RkOZ7NgSWpBA/sDPFOzrQjkHI='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://res.cloudinary.com; connect-src 'self' https://rodrigo-corrales1429-github-io.onrender.com; upgrade-insecure-requests">
 <link rel="canonical" href="https://valquiriainc.com/catalogo/">
 <link rel="alternate" hreflang="es-mx" href="https://valquiriainc.com/catalogo/">
 <link rel="alternate" hreflang="x-default" href="https://valquiriainc.com/catalogo/">
@@ -31,120 +34,297 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@400;500;600&amp;family=Montserrat:wght@300;400;500&amp;family=IBM+Plex+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/assets/css/seo-pages.css">
+<link rel="preconnect" href="https://res.cloudinary.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;0,600;1,300&amp;family=Montserrat:wght@200;300;400;500&amp;family=IBM+Plex+Mono:wght@300;400;500&amp;display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/assets/css/valquiria.css?v=82">
+<link rel="stylesheet" href="/assets/css/catalogo.css?v=82">
 <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://valquiriainc.com/#organization","name":"Valquiria Inc.","url":"https://valquiriainc.com/"},{"@type":"CollectionPage","name":"Catálogo Valquiria Dental","url":"https://valquiriainc.com/catalogo/","about":{"@type":"Thing","name":"Modelos dentales didácticos"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Valquiria Inc.","item":"https://valquiriainc.com/"},{"@type":"ListItem","position":2,"name":"Valquiria Dental","item":"https://valquiriainc.com/dental/"},{"@type":"ListItem","position":3,"name":"Catálogo","item":"https://valquiriainc.com/catalogo/"}]}]}</script>
 </head>
-<body>
-<a class="skip-link" href="#contenido">Saltar al contenido</a>
-<header class="topbar">
-<div class="wrap">
-<a class="brand" href="/">
-<img src="/assets/isotipo_gold.svg" alt="" width="30" height="30">
-<span>Valquiria Inc.</span>
-</a>
-<nav class="nav" aria-label="Principal">
-<a href="/">Inicio</a>
-<a href="/dental/">Dental</a>
-<a href="/ia/">IA</a>
-<a href="/3d/">3D</a>
-<a href="/pack/">Pack</a>
-<a href="/lux/">Lux</a>
-<a aria-current="page" href="/catalogo/">Catálogo</a>
-<a href="/#filosofia">Filosofía</a>
-<a href="/#contacto">Contacto</a>
+<body data-pagina="catalogo">
+<a class="skip-link" href="#app">Saltar al contenido</a>
+
+<!-- ══ NAV ══ -->
+<nav id="nav">
+  <a href="/" class="brand" aria-label="Valquiria Inc., inicio">
+    <img class="brand-mark" src="/assets/isotipo_gold.svg" alt="" width="26" height="26" aria-hidden="true">
+    <span class="brand-txt">Valquiria</span>
+  </a>
+  <div class="nav-right">
+    <ul class="nav-links">
+      <li><a href="/">Inicio</a></li>
+      <li><a href="/dental/">Dental</a></li>
+      <li><a href="/ia/">IA</a></li>
+      <li><a href="/3d/">3D</a></li>
+      <li><a href="/pack/">Pack</a></li>
+      <li><a href="/llum/">Llum</a></li>
+      <li><a href="/catalogo/" aria-current="page">Catálogo</a></li>
+      <li><a href="/#filosofia" data-ruta="/filosofia">Filosofía</a></li>
+      <li><a href="/#contacto" data-ruta="/contacto">Contacto</a></li>
+    </ul>
+    <button class="nav-cart" id="cart-btn" aria-label="Abrir carrito">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7h12l-1.2 11.2a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 7Z"/><path d="M9 7V5.5a3 3 0 0 1 6 0V7"/></svg>
+      <span id="cart-n">0</span>
+    </button>
+    <button id="burger" aria-label="Abrir menú" aria-expanded="false"><i></i><i></i></button>
+  </div>
 </nav>
+
+<!-- ══ MENÚ MÓVIL ══ -->
+<div id="menu" data-scrollable>
+  <ul>
+    <li><a href="/">Inicio</a></li>
+    <li><a href="/dental/">Valquiria Dental</a></li>
+    <li><a href="/ia/">Valquiria IA</a></li>
+    <li><a href="/3d/">Valquiria 3D</a></li>
+    <li><a href="/pack/">Valquiria Pack</a></li>
+    <li><a href="/llum/">Valquiria Llum</a></li>
+    <li><a href="/catalogo/">Catálogo</a></li>
+    <li><a href="/#filosofia" data-ruta="/filosofia">Filosofía</a></li>
+    <li><a href="/#contacto" data-ruta="/contacto">Contacto</a></li>
+  </ul>
+  <div class="menu-legal">
+    <a href="/#privacidad" data-ruta="/privacidad">Aviso de privacidad</a>
+    <a href="/#terminos" data-ruta="/terminos">Términos de uso</a>
+  </div>
 </div>
-</header>
-<main id="contenido">
-<nav class="wrap crumbs" aria-label="Migas de pan">
-<ol><li><a href="/">Inicio</a></li><li><a href="/dental/">Valquiria Dental</a></li><li aria-current="page">Catálogo</li></ol>
-</nav>
-<section class="hero">
-<div class="wrap">
-<div class="kicker">Catálogo · Valquiria Dental</div>
-<h1>Modelos dentales para práctica y entrenamiento.</h1>
-<p class="lead">Dientes didácticos diseñados para repetir procedimientos, explorar anatomía interna y entrenar antes de trabajar con un paciente.</p>
-<div class="actions">
-<a class="btn" href="/?ir=catalogo">Comprar en el catálogo interactivo</a>
-<a class="btn ghost" href="https://wa.me/527717959131">Cotizar mayoreo</a>
-</div>
-</div>
-</section>
-<section class="section">
-<div class="wrap">
-<div class="mono">Productos actuales</div>
-<h2>Cuatro líneas para distintos escenarios de práctica.</h2>
-<div class="catalog">
-<article class="product">
-<span class="tag">Endodoncia</span>
-<h3>Dientes Valquiria para práctica de endodoncia</h3>
-<p>Modelos con anatomía interna, conductos y nervio sintético para entrenamiento de acceso e instrumentación.</p>
-<p class="price">Precio web desde $401.83 MXN</p>
-</article>
-<article class="product">
-<span class="tag">Pulpotomía</span>
-<h3>Dientes Valquiria para práctica de pulpotomía</h3>
-<p>Modelos infantiles didácticos con cámara y raíces simuladas para entrenamiento preclínico.</p>
-<p class="price">Precio web desde $444.01 MXN</p>
-</article>
-<article class="product">
-<span class="tag">Dentición completa</span>
-<h3>Kit de 32 dientes realistas</h3>
-<p>Arcada completa de adulto con nervio simulado para prácticas, demostraciones y entrenamiento integral.</p>
-<p class="price">Precio web desde $1,007.11 MXN</p>
-</article>
-<article class="product">
-<span class="tag">Tipodonto</span>
-<h3>Dientes tipo Nissin para endodoncia</h3>
-<p>Modelos compatibles con tipodonto Nissin y preparados con el sistema de nervio sintético Valquiria.</p>
-<p class="price">Precio web desde $719.58 MXN</p>
-</article>
-</div>
-<p class="note">Precios mostrados según el catálogo actual y sujetos a disponibilidad o actualización. Para universidades, distribuidores y pedidos por volumen solicita cotización.</p>
-</div>
-</section>
-<section class="section alt">
-<div class="wrap">
-<div class="mono">Elegir modelo</div>
-<h2>¿No sabes cuál necesitas?</h2>
-<div class="grid">
-<article class="card">
-<span class="tag">Estudiante</span>
-<h3>Práctica individual</h3>
-<p>Elige por procedimiento y por el sistema de tipodonto que uses en tu escuela.</p>
-</article>
-<article class="card">
-<span class="tag">Docente</span>
-<h3>Curso o laboratorio</h3>
-<p>Podemos preparar lotes homogéneos para prácticas, talleres y grupos de estudiantes.</p>
-</article>
-<article class="card">
-<span class="tag">Distribuidor</span>
-<h3>Volumen y reventa</h3>
-<p>Consulta condiciones de mayoreo y disponibilidad para distribución.</p>
-</article>
-</div>
-<div class="actions">
-<a class="btn" href="/?ir=catalogo">Ir a compra interactiva</a>
-<a class="btn ghost" href="https://wa.me/527717959131">Preguntar por WhatsApp</a>
-</div>
-</div>
-</section>
+
+<main id="app" tabindex="-1">
+  <section class="vista on" id="v-catalogo">
+    <div class="seccion">
+      <nav class="cat-migas" aria-label="Migas de pan">
+        <ol><li><a href="/">Inicio</a></li><li><a href="/dental/">Valquiria Dental</a></li><li aria-current="page">Catálogo</li></ol>
+      </nav>
+      <div class="sec-head">
+        <span class="mono">Catálogo · Valquiria Dental</span>
+        <h1>Modelos dentales para práctica y entrenamiento.</h1>
+        <p>
+          Dientes didácticos diseñados para repetir procedimientos, explorar
+          anatomía interna y entrenar antes de trabajar con un paciente. Precios
+          en pesos mexicanos; envío gratis en compras desde $1,000.00 MXN.
+        </p>
+      </div>
+      <noscript>
+        <p class="cat-sinjs">
+          Para agregar al carrito y pagar en línea, activa JavaScript. También
+          puedes pedir por <a class="link-oro" href="https://wa.me/527717959131">WhatsApp al +52 771 795 9131</a>.
+        </p>
+      </noscript>
+      <div class="grid" id="grid" data-estatico="1">
+    <article class="card" data-sku="ValEnd">
+      <div class="media">
+        <img src="https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/endo_ahtc7k" alt="Dientes Valquiria para práctica de endodoncia" loading="lazy" width="800" height="600">
+        <div class="scan"></div>
+      </div>
+      <div class="card-body">
+        <span class="sku">SKU ValEnd</span>
+        <h3>Dientes Valquiria para práctica de endodoncia</h3>
+        <p class="desc">Nervio sintético líder en la industria, anatomía interna completa.</p>
+        <div class="price">
+          <span class="now">$401.83 <small>MXN</small></span>
+          <span class="was">$639.00</span>
+        </div>
+        <div class="buy" hidden>
+          <div class="qty">
+            <button type="button" data-d="-1" aria-label="Quitar uno">−</button>
+            <input type="number" value="1" min="1" max="99" inputmode="numeric" aria-label="Cantidad de Dientes Valquiria para práctica de endodoncia">
+            <button type="button" data-d="1" aria-label="Agregar uno">+</button>
+          </div>
+          <button type="button" class="add"><span>Agregar</span></button>
+        </div>
+      </div>
+    </article>
+    <article class="card" data-sku="ValPulpo">
+      <div class="media">
+        <img src="https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/pulpo_frybuu" alt="Dientes Valquiria para práctica de pulpotomía" loading="lazy" width="800" height="600">
+        <div class="scan"></div>
+      </div>
+      <div class="card-body">
+        <span class="sku">SKU ValPulpo</span>
+        <h3>Dientes Valquiria para práctica de pulpotomía</h3>
+        <p class="desc">Dientes infantiles con cámara y raíces simuladas, tamaño realista.</p>
+        <div class="price">
+          <span class="now">$444.01 <small>MXN</small></span>
+          <span class="was">$539.00</span>
+        </div>
+        <div class="buy" hidden>
+          <div class="qty">
+            <button type="button" data-d="-1" aria-label="Quitar uno">−</button>
+            <input type="number" value="1" min="1" max="99" inputmode="numeric" aria-label="Cantidad de Dientes Valquiria para práctica de pulpotomía">
+            <button type="button" data-d="1" aria-label="Agregar uno">+</button>
+          </div>
+          <button type="button" class="add"><span>Agregar</span></button>
+        </div>
+      </div>
+    </article>
+    <article class="card" data-sku="DientesRealistas">
+      <div class="media">
+        <img src="https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/realistas_dxfhrr" alt="Kit de 32 dientes realistas" loading="lazy" width="800" height="600">
+        <div class="scan"></div>
+      </div>
+      <div class="card-body">
+        <span class="sku">SKU DientesRealistas</span>
+        <h3>Kit de 32 dientes realistas</h3>
+        <p class="desc">Arcada completa de adulto con nervio simulado y estuche protector.</p>
+        <div class="price">
+          <span class="now">$1,007.11 <small>MXN</small></span>
+          <span class="was">$1,299.00</span>
+        </div>
+        <div class="buy" hidden>
+          <div class="qty">
+            <button type="button" data-d="-1" aria-label="Quitar uno">−</button>
+            <input type="number" value="1" min="1" max="99" inputmode="numeric" aria-label="Cantidad de Kit de 32 dientes realistas">
+            <button type="button" data-d="1" aria-label="Agregar uno">+</button>
+          </div>
+          <button type="button" class="add"><span>Agregar</span></button>
+        </div>
+      </div>
+    </article>
+    <article class="card" data-sku="Endotnissin">
+      <div class="media">
+        <img src="https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/endonissin_b0hlmi" alt="Dientes tipo Nissin para endodoncia" loading="lazy" width="800" height="600">
+        <div class="scan"></div>
+      </div>
+      <div class="card-body">
+        <span class="sku">SKU Endotnissin</span>
+        <h3>Dientes tipo Nissin para endodoncia</h3>
+        <p class="desc">Compatibles con tipodonto Nissin, con el nervio sintético Valquiria.</p>
+        <div class="price">
+          <span class="now">$719.58 <small>MXN</small></span>
+          <span class="was">$990.00</span>
+        </div>
+        <div class="buy" hidden>
+          <div class="qty">
+            <button type="button" data-d="-1" aria-label="Quitar uno">−</button>
+            <input type="number" value="1" min="1" max="99" inputmode="numeric" aria-label="Cantidad de Dientes tipo Nissin para endodoncia">
+            <button type="button" data-d="1" aria-label="Agregar uno">+</button>
+          </div>
+          <button type="button" class="add"><span>Agregar</span></button>
+        </div>
+      </div>
+    </article>
+      </div>
+      <div class="nota">
+        <p>
+          Precios según el catálogo vigente. La disponibilidad no se muestra aquí:
+          se confirma al generar tu pago.
+        </p>
+        <button type="button" class="link-oro abrir-asesor">Habla con el Asesor Valquiria →</button>
+      </div>
+    </div>
+
+    <div class="seccion cat-volumen">
+      <div class="sec-head">
+        <span class="mono">Elegir modelo</span>
+        <h2>¿No sabes cuál necesitas?</h2>
+      </div>
+      <div class="cat-perfiles">
+        <article>
+          <span class="mono">Estudiante</span>
+          <h3>Práctica individual</h3>
+          <p>Elige por procedimiento y por el sistema de tipodonto que uses en tu escuela.</p>
+        </article>
+        <article>
+          <span class="mono">Docente</span>
+          <h3>Curso o laboratorio</h3>
+          <p>Podemos preparar lotes homogéneos para prácticas, talleres y grupos de estudiantes.</p>
+        </article>
+        <article>
+          <span class="mono">Distribuidor</span>
+          <h3>Volumen y reventa</h3>
+          <p>Consulta condiciones de mayoreo y disponibilidad para distribución.</p>
+        </article>
+      </div>
+      <div class="cat-acciones">
+        <button type="button" class="btn abrir-asesor"><span>Preguntar al Asesor</span></button>
+        <a class="btn ghost" href="https://wa.me/527717959131"><span>Cotizar mayoreo por WhatsApp</span></a>
+      </div>
+    </div>
+  </section>
 </main>
-<footer class="footer">
-<div class="wrap">
-<div>© Valquiria Dental · Material didáctico para entrenamiento</div>
-<nav class="seo-links" aria-label="Divisiones y catálogo">
-<a href="/dental/">Dental</a>
-<a href="/catalogo/">Catálogo</a>
-<a href="/ia/">IA</a>
-<a href="/3d/">3D</a>
-<a href="/pack/">Pack</a>
-<a href="/lux/">Lux</a>
-</nav>
-</div>
+
+<footer>
+  <div class="foot-grid">
+    <div>
+      <span class="mono">Valquiria Inc. · Manufactura aditiva · México</span>
+    </div>
+    <nav class="foot-links" aria-label="Servicios de Valquiria">
+      <a href="/dental/">Dental</a>
+      <a href="/ia/">Inteligencia artificial</a>
+      <a href="/3d/">Impresión 3D</a>
+      <a href="/pack/">Empaque termoformado</a>
+      <a href="/llum/">Iluminación</a>
+      <a href="/catalogo/">Catálogo dental</a>
+    </nav>
+  </div>
+  <div class="foot-grid foot-secondary">
+    <div class="foot-links">
+      <a href="/catalogo/">Catálogo</a>
+      <a href="/ia/">Valquiria IA</a>
+      <a href="/#filosofia">Filosofía</a>
+      <a href="/#contacto">Contacto</a>
+      <a href="/#privacidad">Aviso de privacidad</a>
+      <a href="/#terminos">Términos de uso</a>
+      <a href="https://wa.me/527717959131" target="_blank" rel="noopener">WhatsApp</a>
+    </div>
+  </div>
+  <div class="foot-fin">
+    <span class="mono">© <span id="anio">2026</span> Valquiria Inc. — Los modelos dentales son material didáctico, no dispositivos médicos.</span>
+  </div>
 </footer>
+
+<!-- ══ CARRITO ══ -->
+<div id="velo"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-titulo" aria-hidden="true" inert>
+  <div class="drawer-head">
+    <h3 id="drawer-titulo">Tu carrito</h3>
+    <button class="cerrar" id="drawer-x" aria-label="Cerrar carrito">
+      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+  </div>
+  <div id="drawer-items" data-scrollable></div>
+  <div class="drawer-pie" id="drawer-pie"></div>
+</aside>
+
+<!-- ══ ASESOR ══ -->
+<button id="asesor-btn" aria-label="Abrir el Asesor Valquiria" aria-expanded="false">
+  <img src="/assets/isotipo_gold.svg" alt="" width="34" height="34" aria-hidden="true">
+  <span id="asesor-punto"></span>
+</button>
+
+<section id="asesor" aria-label="Asesor Valquiria" aria-hidden="true">
+  <div class="asesor-head">
+    <img src="/assets/isotipo_gold.svg" alt="" width="28" height="28" aria-hidden="true">
+    <div class="asesor-id">
+      <b>Asesor Valquiria</b>
+      <small>En línea · Valquiria IA</small>
+    </div>
+    <button class="cerrar" id="asesor-x" aria-label="Cerrar asesor">
+      <svg viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+  </div>
+  <div id="asesor-log" role="log" aria-live="polite" data-scrollable></div>
+  <div class="asesor-pie">
+    <form class="asesor-form" id="asesor-form">
+      <textarea id="asesor-in" rows="1" placeholder="Pídeme lo que necesitas…"
+                aria-label="Mensaje para el asesor" maxlength="900"></textarea>
+      <button id="asesor-send" type="submit" aria-label="Enviar">
+        <svg viewBox="0 0 24 24"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+      </button>
+    </form>
+    <p class="asesor-legal">
+      Respuestas generadas por IA; pueden contener errores.
+      No compartas contraseñas, datos de tarjeta, datos personales sensibles
+      ni información privada de terceros.
+      <a href="/#privacidad">Aviso de privacidad</a>
+    </p>
+  </div>
+</section>
+
+<div id="toast" role="status" aria-live="polite">
+  <div class="who">Asesor Valquiria</div><p id="toast-msg"></p>
+</div>
+
+<script type="module" src="/assets/js/app.js?v=84"></script>
 <script src="/assets/js/pulso.js?v=74" defer></script>
 </body>
 </html>

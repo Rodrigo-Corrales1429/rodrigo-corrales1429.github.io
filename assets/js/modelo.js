@@ -22,11 +22,22 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 import { MeshSurfaceSampler } from 'three/addons/math/MeshSurfaceSampler.js';
 import * as GeoUtils from 'three/addons/utils/BufferGeometryUtils.js';
+import { protegerWorkerDraco } from './draco-recovery.js?v=1';
 
 /* Los generadores de imagen→3D suelen entregar el .glb comprimido con Draco.
    El decodificador es un wasm de ~200 kb que solo se descarga si el archivo
    viene comprimido, así que declararlo no cuesta nada cuando no hace falta. */
-const draco = new DRACOLoader().setDecoderPath(
+/* Rescatado de la recuperación 02c62a4: Draco no instala un handler de error
+   en sus workers; si el decodificador falla, la tarea queda colgada y la
+   figura nunca llega. Se rechazan sus tareas para que GLTFLoader use el
+   respaldo procedural en vez de esperar para siempre. */
+class DracoRecuperable extends DRACOLoader {
+  _getWorker(taskID, taskCost) {
+    return super._getWorker(taskID, taskCost).then(worker => protegerWorkerDraco(worker,
+      fallido => { this.workerPool = this.workerPool.filter(actual => actual !== fallido); }));
+  }
+}
+const draco = new DracoRecuperable().setDecoderPath(
   '/assets/vendor/three-0.170.0/examples/jsm/libs/draco/');
 
 /* ═══════════════════════════════════════════════════════════════════════════

@@ -30,15 +30,19 @@ async function attempt(pool, id) {
 
 // Lease SQL: dos procesos no crean preferencias al mismo tiempo. No se presupone
 // idempotencia externa del endpoint Preferences: un POST incierto NO se repite.
-async function claimPreference(pool, id) {
+async function claimPreference(pool, id, { crear = true } = {}) {
   return withTransaction(pool, async client => {
     const row = (await client.query(`SELECT a.*,o.payment_state FROM payment_attempts a
       JOIN orders o ON o.id=a.order_id WHERE a.id=$1 FOR UPDATE OF a`, [id])).rows[0];
-    if (!row || !["pending", "in_process", "authorized"].includes(row.payment_state)) return { closed: true };
+    if (!row) return { closed: true, uncertain: true };
+    if (!["pending", "in_process", "authorized"].includes(row.payment_state)) {
+      return { closed: true, terminal: row.payment_state !== "review", uncertain: row.payment_state === "review" };
+    }
     if (!row.expires_at || row.expires_at <= new Date() || row.state === "failed") {
-      return { closed: true, uncertain: ["creating", "uncertain"].includes(row.state) };
+      return { closed: true, terminal: row.state === "failed", uncertain: row.state !== "failed" };
     }
     if (row.state === "ready") return { ready: true, attempt: row };
+    if (!crear) return { closed: true, uncertain: true };
     if (row.state !== "prepared" || row.retry_count > 0) {
       await client.query(`UPDATE payment_attempts SET state='uncertain',lease_until=NULL,
         next_check_at=clock_timestamp(),version=version+1,updated_at=clock_timestamp()
@@ -79,6 +83,7 @@ async function failPreference(pool, leased, definitive) {
       await client.query(`UPDATE orders SET fulfillment_state='unallocated',version=version+1,
         updated_at=clock_timestamp() WHERE id=$1 AND payment_state<>'approved' AND fulfillment_state='reserved'`, [leased.order_id]);
     }
+    return updated.rowCount === 1;
   });
 }
 

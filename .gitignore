@@ -41,3 +41,7 @@ playwright-report/
 
 # Ignorar también symlink local de node_modules
 node_modules
+
+# Plan interno de hardening: vive solo en local. La regla va aquí (versionada)
+# para que un clon limpio y CI verifiquen lo mismo que la Mac del propietario.
+/docs/HARDENING_PLAN.md

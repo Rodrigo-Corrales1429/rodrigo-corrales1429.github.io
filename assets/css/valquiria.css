@@ -534,18 +534,20 @@ h3{font-family:var(--f-display); font-weight:400; font-size:1.3rem; line-height:
 .media{position:relative; aspect-ratio:4/3; overflow:hidden; background:#0A0A0B}
 .media img{
   width:100%; height:100%; object-fit:cover;
-  clip-path:inset(calc(100% - var(--built,0%)) 0 0 0);
-  filter:brightness(calc(.35 + var(--f,0)*.65)) saturate(calc(.25 + var(--f,0)*.75));
+  /* Por defecto la pieza está COMPLETA: así se ve el catálogo indexado sin
+     JavaScript. app.js pone --built:0 solo a las tarjetas que va a imprimir. */
+  clip-path:inset(calc(100% - var(--built,100%)) 0 0 0);
+  filter:brightness(calc(.35 + var(--f,1)*.65)) saturate(calc(.25 + var(--f,1)*.75));
   transform:scale(1.015); transition:transform 1.1s var(--ease);
 }
 .card:hover .media img{transform:scale(1.055)}
 .media::after{
   content:''; position:absolute; inset:0; pointer-events:none;
   background:repeating-linear-gradient(0deg,rgba(0,0,0,.32) 0 1px,transparent 1px 4px);
-  opacity:calc(.85 - var(--f,0)*.75);
+  opacity:calc(.85 - var(--f,1)*.75);
 }
 .scan{
-  position:absolute; left:0; right:0; height:2px; bottom:var(--built,0%);
+  position:absolute; left:0; right:0; height:2px; bottom:var(--built,100%);
   background:linear-gradient(90deg,transparent,var(--gold-lit),transparent);
   box-shadow:0 0 18px 2px rgba(201,168,76,.6); opacity:var(--scan,0);
 }
@@ -555,19 +557,22 @@ h3{font-family:var(--f-display); font-weight:400; font-size:1.3rem; line-height:
 .card .desc{font-size:.76rem; line-height:1.6; color:var(--ash)}
 .price{display:flex; align-items:baseline; gap:10px; margin-top:auto; padding-top:6px; flex-wrap:wrap}
 .price .now{font-family:var(--f-mono); font-size:1rem; color:var(--gold-lit); font-variant-numeric:tabular-nums}
-.price .was{font-family:var(--f-mono); font-size:.64rem; color:var(--ash-dim); text-decoration:line-through}
+.price .now small{font-size:.6rem; color:var(--ash)}
+.price .was{font-family:var(--f-mono); font-size:.64rem; color:var(--ash); text-decoration:line-through}
 .buy{display:flex; gap:8px}
+.buy[hidden]{display:none}
+html:not([data-comercio-listo]) :is(#cart-btn,#asesor-btn,.abrir-asesor){display:none}
 .qty{display:flex; align-items:center; border:1px solid rgba(255,255,255,.1); flex-shrink:0}
-.qty button{width:30px; height:38px; color:var(--ash); transition:color .25s}
+.qty button{width:44px; height:44px; color:var(--ash); transition:color .25s}
 .qty button:hover{color:var(--gold)}
 .qty input{
-  width:34px; height:38px; text-align:center; background:none; border:none;
+  width:40px; height:44px; text-align:center; background:none; border:none;
   color:var(--ivory); font-family:var(--f-mono); font-size:.76rem;
   -moz-appearance:textfield; appearance:textfield;
 }
 .qty input::-webkit-outer-spin-button,.qty input::-webkit-inner-spin-button{-webkit-appearance:none; margin:0}
 .add{
-  flex:1; height:38px; border:1px solid var(--gold); color:var(--gold-lit);
+  flex:1; min-height:44px; border:1px solid var(--gold); color:var(--gold-lit);
   font-size:.58rem; letter-spacing:.14em; text-transform:uppercase;
   position:relative; overflow:hidden; transition:color .3s var(--ease);
 }

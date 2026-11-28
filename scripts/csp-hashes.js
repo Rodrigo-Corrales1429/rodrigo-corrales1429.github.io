@@ -44,6 +44,7 @@ const PAGINAS = [
   "ia/index.html",
   "3d/index.html",
   "pack/index.html",
+  "llum/index.html",
   "lux/index.html",
   "catalogo/index.html",
   "gracias/index.html",

@@ -35,7 +35,7 @@ function filesUnder(dir, output = []) {
   return output;
 }
 
-const cleanRoutes = ['/', '/dental/', '/ia/', '/3d/', '/pack/', '/lux/', '/catalogo/'];
+const cleanRoutes = ['/', '/dental/', '/ia/', '/3d/', '/pack/', '/llum/', '/catalogo/'];
 const routeFile = route => route === '/' ? 'index.html' : route.slice(1) + 'index.html';
 const dental = read('dental/index.html');
 const rootHtml = read('index.html');
@@ -59,7 +59,7 @@ test('/dental/ conserva canonical, robots y datos estructurados', () => {
 test('el sitemap usa sólo URLs limpias y ninguna ruta hash', () => {
   const sitemap = read('sitemap.xml');
   assert(!sitemap.includes('/#/'), 'El sitemap contiene una ruta legacy');
-  const sitemapRoutes = ['/', '/dental/', '/ia/', '/3d/', '/pack/', '/lux/'];
+  const sitemapRoutes = ['/', '/dental/', '/ia/', '/3d/', '/pack/', '/llum/'];
   sitemapRoutes.forEach(route => {
     const url = `https://valquiriainc.com${route}`;
     assert(sitemap.includes(`<loc>${url}</loc>`), `Falta ${url}`);
@@ -74,7 +74,10 @@ test('la navegación pública principal no enlaza rutas #/', () => {
 
   for (const route of cleanRoutes.slice(1)) {
     const html = read(routeFile(route));
-    const nav = html.match(/<nav class="nav[^"]*" aria-label="Principal">[\s\S]*?<\/nav>/);
+    // /catalogo/ (Web 2.0, Fase 1) comparte el nav de la portada; las demás
+    // páginas SEO conservan el suyo. El invariante es el mismo: sin rutas #/.
+    const nav = html.match(/<nav class="nav[^"]*" aria-label="Principal">[\s\S]*?<\/nav>/)
+      || html.match(/<nav id="nav">[\s\S]*?<\/nav>/);
     assert(nav, `No se encontró navegación principal en ${route}`);
     assert(!/href=["'][^"']*#\//.test(nav[0]), `Navegación legacy en ${route}`);
   }
@@ -86,11 +89,19 @@ test('los accesos legacy conocidos se reemplazan por su URL limpia', () => {
     "'#/ia': '/ia/'": '/ia/',
     "'#/3d': '/3d/'": '/3d/',
     "'#/pack': '/pack/'": '/pack/',
-    "'#/lux': '/lux/'": '/lux/',
+    "'#/lux': '/llum/'": '/llum/',
+    "'#/llum': '/llum/'": '/llum/',
     "'#/catalogo': '/catalogo/'": '/catalogo/'
   };
   Object.keys(pairs).forEach(pair => assert(rootHtml.includes(pair), `Falta redirección ${pair}`));
-  assert(rootHtml.includes('location.replace(limpias[location.hash])'), 'La redirección no usa replace');
+  // Fase 1.1 (M1): el redirector interpreta query y hash y conserva parámetros
+  // permitidos; su comportamiento se ejecuta en test-catalogo-canonico.js.
+  // Aquí se conserva la garantía original: solo `replace`, nunca un paso extra.
+  const redirector = rootHtml.match(/<script>\s*\/\*[\s\S]*?var limpias[\s\S]*?<\/script>/);
+  assert(redirector, 'No se encontró el redirector de compatibilidad');
+  assert(redirector[0].includes('location.replace(') && !/location\.(assign|href\s*=)/.test(redirector[0]),
+    'La redirección no usa replace');
+  assert(redirector[0].includes('irA(limpias[hashRuta])'), 'La redirección no usa la ruta del hash');
 });
 
 console.log('\n[FASE 1.5] HTML útil sin JavaScript');

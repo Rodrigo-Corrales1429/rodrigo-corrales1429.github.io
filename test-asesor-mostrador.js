@@ -111,7 +111,7 @@ console.log("\n[MOSTRADOR] Sin backend, el carrito manda");
 // ---------------------------------------------------------------------------
 
 prueba("un carrito_final vacío se envía al frontend y realmente lo vacía", () => {
-  const inicio = server.indexOf("const empaquetar = (texto) =>");
+  const inicio = server.indexOf("const empaquetar =");
   const fin = server.indexOf("for (let iter = 0;", inicio);
   const empaquetado = server.slice(inicio, fin);
   afirmar(inicio > 0 && fin > inicio, "no se encontró el empaquetado del Asesor");
@@ -120,10 +120,13 @@ prueba("un carrito_final vacío se envía al frontend y realmente lo vacía", ()
   afirmar(/tipo:\s*"carrito_set"[\s\S]*?items:\s*ultimaCotizacion\.carrito_final\.map/.test(empaquetado),
     "el backend no emite carrito_set desde el estado final verificado");
 
-  afirmar(/carrito_set\(a\)\s*\{\s*Carrito\.reemplazar\(AccionesAsesor\.itemsValidos\(a\.items\)\);\s*\}/.test(app),
-    "el frontend no aplica carrito_set mediante reemplazo");
-  afirmar(/reemplazar\(lista\)\s*\{\s*this\.items\.clear\(\);[\s\S]*?this\.cambio\(\);/.test(app),
-    "una lista vacía no limpia y sincroniza el carrito observable");
+  afirmar(/a\.tipo === 'carrito_set'\) return \[\{ tipo: 'reemplazar', items: a\.items \}\]/.test(app),
+    "el frontend no convierte carrito_set en reemplazo");
+  afirmar(/await Carrito\.aplicar\(ops, revision\)/.test(app),
+    "el reemplazo debe completarse con revisión antes de publicar la respuesta");
+  const nucleo = leer("assets/js/carrito-nucleo.js");
+  afirmar(nucleo.includes("if (aplicado) await guardar(lineas)") && nucleo.includes("await bloquear(ejecutar)"),
+    "la mutación debe persistirse dentro de la sección crítica");
 });
 
 prueba("con carrito, la última red NO es el catálogo genérico", () => {
@@ -234,9 +237,10 @@ prueba("el contacto cabe en una línea que se puede leer en el teléfono", () =>
 prueba("el front tampoco pide el link sin contacto, y manda el comprador", () => {
   afirmar(/const faltan = Comprador\.faltantes\(\);[\s\S]{0,400}?Asesor\.pedirDatos\(faltan\)/.test(app),
     "`irAPagar` no exige contacto antes de llamar al servidor");
-  afirmar(app.includes("comprador: Comprador.paraServidor()"),
+  afirmar(app.includes("const comprador = Comprador.paraServidor();") &&
+    app.includes("JSON.stringify({ items: intento.snapshot.items, comprador, visitante: intento.visitante,"),
     "el POST /api/pago no manda al comprador");
-  afirmar(app.includes("Array.isArray(data.faltan)"),
+  afirmar(app.includes("Array.isArray(data?.faltan)"),
     "el front ignora el 400 que dice qué falta");
 });
 
@@ -256,11 +260,14 @@ prueba("el pago va en la MISMA pestaña, nunca en una ventana nueva", () => {
 prueba("el estado se escribe ANTES de saltar a Mercado Pago", () => {
   const i = app.indexOf("function guardarAntesDeSaltar");
   const bloque = app.slice(i, i + 400);
-  ["Asesor.recordar()", "Comprador.guardar()", "Carrito.guardar()",
+  ["Asesor.recordar()", "Comprador.guardar()",
    "Memoria.escribir(PAGO_EN_CURSO"].forEach(t => {
     afirmar(bloque.includes(t), `no se persiste ${t} antes del salto`);
   });
   const guarda = app.indexOf("guardarAntesDeSaltar({");
+  const intento = app.indexOf("await Intentos.registrarRespuesta(intento.id, data, enlaceValidado)");
+  afirmar(intento > 0 && intento < guarda && app.slice(guarda, guarda + 250).includes("snapshot: listo.snapshotCompra"),
+    "el intento verificado y su snapshot deben registrarse antes del salto");
   afirmar(guarda > 0 && guarda < app.indexOf("location.href = listo.url"),
     "se salta a la pasarela ANTES de guardar el estado");
 });
@@ -373,7 +380,8 @@ const DIVISIONES = {
   ia: { figura: "cyborg", tope: "0.94" },
   "3d": { figura: "engrane", tope: "0.62" },
   pack: { figura: "empaque", tope: "0.88" },
-  lux: { figura: "lampara", tope: "0.68" }
+  // Valquiria Llum: la clave técnica sigue siendo `lux`; la página vive en /llum/.
+  lux: { figura: "lampara", tope: "0.68", dir: "llum" }
 };
 
 prueba("las tres figuras de taller se curan como pieza, no como nube", () => {
@@ -418,7 +426,7 @@ prueba("el avance de cada división dice lo mismo en el hub y en su página", ()
 
 prueba("las cinco páginas de división traen canvas, riel y motor", () => {
   Object.keys(DIVISIONES).forEach(id => {
-    const html = leer(`${id}/index.html`);
+    const html = leer(`${DIVISIONES[id]?.dir || id}/index.html`);
     afirmar(html.includes(`<body data-division="${id}">`),
       `${id}/ no declara su división`);
     afirmar(html.includes('id="escena"'), `${id}/ no tiene canvas`);
@@ -436,7 +444,7 @@ prueba("ninguna página pública enlaza a una ruta hash que rebota", () => {
   const mapa = hub.match(/var limpias = \{([\s\S]*?)\};/)[1];
   const legacy = [...mapa.matchAll(/'(#[^']+)':/g)].map(m => m[1]);
   afirmar(legacy.length >= 6, "no se pudo leer el redirector de rutas antiguas");
-  ["dental", "ia", "3d", "pack", "lux", "catalogo", "gracias"].forEach(dir => {
+  ["dental", "ia", "3d", "pack", "llum", "lux", "catalogo", "gracias"].forEach(dir => {
     const html = leer(`${dir}/index.html`);
     for (const m of html.matchAll(/href="\/(#[^"]*)"/g)) {
       afirmar(!legacy.includes(m[1]),

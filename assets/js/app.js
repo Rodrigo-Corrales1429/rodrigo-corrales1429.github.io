@@ -7,12 +7,49 @@
    de sección no recarga nada — la pieza anterior se retrae y la nueva se
    imprime encima de la misma plataforma.
    ═══════════════════════════════════════════════════════════════════════════ */
-/* La escena se importa por su efecto: al evaluarse deja lista `window.VQ`,
-   que es la superficie que usa todo lo de abajo. */
-import './escena.js?v=75';
+/* Web 2.0 · Fase 1 — la escena 3D ya NO es una dependencia del comercio.
+   Antes era `import './escena.js'` estático: si three.js, Draco o WebGL
+   fallaban, no cargaba este módulo y con él se perdían catálogo, carrito,
+   checkout y Asesor. Ahora la escena se pide con import() dinámico solo en las
+   rutas que muestran una figura; /catalogo/ no descarga three.js ni un .glb.
+   Mientras no llega (o si nunca llega), `VQ.escena` es un sustituto inerte con
+   la misma superficie. */
+const PAGINA = (document.body && document.body.dataset.pagina) || 'spa';
+const ESCENA_INERTE = {
+  inerte: true,
+  /* Sin escena no hay animación que respetar: las tarjetas se ven completas. */
+  reducido: true,
+  _alProgresar: null,
+  atenuar() {}, mostrar() {}, init() {}, precargar() {},
+  arrancar() { return true; },
+  capasDe() { return 0; }, mmDe() { return 0; },
+  primeraFigura(id, progreso, listo) { listo(); },
+  alProgresar(fn) { this._alProgresar = fn; }
+};
+window.VQ = window.VQ || {};
+window.VQ.escena = ESCENA_INERTE;
+let escenaPedida = null;
+function cargarEscena() {
+  if (!escenaPedida) {
+    escenaPedida = import('./escena.js?v=76')
+      .then(() => {
+        const real = window.VQ.escena;
+        if (!real || real === ESCENA_INERTE) throw new Error('escena sin API');
+        if (ESCENA_INERTE._alProgresar) real.alProgresar(ESCENA_INERTE._alProgresar);
+        return real;
+      })
+      .catch(err => {
+        /* three.js, Draco o un .glb no llegaron: la página sigue sin figura. */
+        console.warn('[valquiria] escena 3D no disponible; el sitio sigue sin ella:', err && err.message);
+        window.VQ.escena = ESCENA_INERTE;
+        return null;
+      });
+  }
+  return escenaPedida;
+}
 /* Las reglas de «qué se puede creer al volver de pagar» viven aparte y sin
    DOM, para que las pruebas puedan ejecutarlas contra un ataque real. */
-import { decidirVeredicto, folioDeLaUrl } from './veredicto-pago.js?v=74';
+import { decidirVeredicto, folioDeLaUrl } from './veredicto-pago.js?v=76';
 import { visitanteDeSesion } from './visitante.js?v=76';
 /* Lo que el comprador ve de su entrega y lo que entra al hilo del modelo son
    dos textos distintos: el segundo no lleva ni un dato suyo. */
@@ -24,6 +61,14 @@ import { crearHilo } from './hilo-asesor.js?v=76';
    archivo para los dos lados); aquí solo se usan las de tarjeta. */
 import './pii-comercial.js?v=76';
 const { sinTarjetas } = globalThis.VQPiiComercial;
+/* Catálogo público GENERADO desde productos.json (scripts/generar-catalogo.js)
+   y la plantilla única de tarjeta que también escribe el HTML de /catalogo/. */
+import { PRODUCTOS, TOPE_POR_LINEA, ENVIO_GRATIS_DESDE, COSTO_ENVIO,
+  IVA_INCLUIDO, IVA_TASA_PORCENTAJE } from './catalogo-datos.js?v=3';
+import { tarjetaProducto } from './tarjeta-producto.js?v=1';
+import { cantidadValida, crearNucleoCarrito, LLAVE_CARRITO, MARCA_CARRITO } from './carrito-nucleo.js?v=5';
+import { crearIntentosCheckout, LLAVE_INTENTOS, mismosItemsCheckout } from './checkout-intento.js?v=3';
+import { crearRevisionesLocales } from './revision-local.js?v=1';
 
 /* Aviso al vigilante del index: los módulos llegaron y se están evaluando.
    A partir de aquí lo que tarde es trabajo, no una carga rota, así que puede
@@ -46,12 +91,10 @@ const CFG = {
      antes de que responda el backend.
      Si cambias ENVIO_GRATIS_DESDE_CENTAVOS en Render, cambia también esta
      línea — hay una prueba (`npm test`) que falla si se desincronizan. */
-  envioGratisDesde: 100000,  // centavos
-  costoEnvio: 15000,         // centavos
-  /* Debe coincidir con PRECIOS_LLEVAN_IVA / IVA_TASA del servidor. Es una
-     afirmación fiscal: si el régimen no traslada IVA, pon ivaIncluido:false. */
-  ivaIncluido: true,
-  ivaTasa: 16,
+  envioGratisDesde: ENVIO_GRATIS_DESDE,  // centavos, generado desde quote-engine.js
+  costoEnvio: COSTO_ENVIO,              // centavos, generado desde quote-engine.js
+  ivaIncluido: IVA_INCLUIDO,
+  ivaTasa: IVA_TASA_PORCENTAJE,
   timeoutMs: 42000
 };
 
@@ -64,31 +107,12 @@ function ivaDe(centavosConIva){
 }
 
 /* ── Catálogo ─────────────────────────────────────────────────────────────
-   Espejo de productos.json. Los precios se guardan en CENTAVOS ENTEROS, igual
-   que en el servidor: con flotantes, 444.01 * 3 deja de coincidir con el total
-   que cobra la pasarela, y ese descuadre se paga en soporte. */
-const PRODUCTOS = [
-  { sku:'ValEnd', nombre:'Dientes Valquiria para práctica de endodoncia',
-    corto:'Nervio sintético líder en la industria, anatomía interna completa.',
-    precio:40183, regular:63900, stock:27,
-    img:'https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/endo_ahtc7k',
-    claves:['endodoncia','endo','endos','conducto','conductos','nervio','endodoncista','endodontico','endodonzia','practica endodoncia','kit endo','kit endodoncia','permanentes','instrumentacion','obturacion'] },
-  { sku:'ValPulpo', nombre:'Dientes Valquiria para práctica de pulpotomía',
-    corto:'Dientes infantiles con cámara y raíces simuladas, tamaño realista.',
-    precio:44401, regular:53900, stock:23,
-    img:'https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/pulpo_frybuu',
-    claves:['pulpotomia','pulpo','pulpos','pediatria','pediatrico','infantil','niño','niños','odontopediatria','kit pulpo','kit pulpotomia','deciduo','temporales','dientes de leche','pulpar'] },
-  { sku:'DientesRealistas', nombre:'Kit de 32 dientes realistas',
-    corto:'Arcada completa de adulto con nervio simulado y estuche protector.',
-    precio:100711, regular:129900, stock:15,
-    img:'https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/realistas_dxfhrr',
-    claves:['realista','realistas','kit realista','kit completo','completo','32 dientes','boca completa','arcada','incisivos','caninos','premolares','molares','ultra realista','ultrarealista','set completo','kit avanzado','estuche','dentadura','juego completo'] },
-  { sku:'Endotnissin', nombre:'Dientes tipo Nissin para endodoncia',
-    corto:'Compatibles con tipodonto Nissin, con el nervio sintético Valquiria.',
-    precio:71958, regular:99000, stock:10,
-    img:'https://res.cloudinary.com/dyzgyuixk/image/upload/f_auto,q_auto/endonissin_b0hlmi',
-    claves:['nissin','nisin','nisiin','nicin','nissim','nissan','nissn','tipodonto','typodont','tipo nissin','compatible nissin','kit nissin','simulador','fantoma','maniqui'] }
-];
+   PRODUCTOS llega de catalogo-datos.js, GENERADO desde productos.json. Antes
+   era una copia a mano con un stock fijo (27/23/15/10) que limitaba el carrito
+   aunque el inventario real fuera otro. Los precios siguen en CENTAVOS ENTEROS,
+   igual que en el servidor: con flotantes, 444.01 * 3 deja de coincidir con el
+   total que cobra la pasarela. La disponibilidad la decide el servidor al
+   pagar; aquí solo hay un tope de protección por línea (TOPE_POR_LINEA). */
 const porSku = sku => PRODUCTOS.find(p => p.sku === sku);
 
 /* ── Utilidades ──────────────────────────────────────────────────────────── */
@@ -131,7 +155,7 @@ const unir = xs => xs.length <= 1 ? (xs[0] || '')
 /* Lo que hay en el carrito, en prosa. Cuando el asesor local quita algo, el
    cliente necesita ver con qué se queda sin abrir el cajón. */
 const resumenCarrito = () => unir(
-  [...Carrito.items].map(([sku, n]) => {
+  Carrito.lista().map(({ sku, cantidad: n }) => {
     const p = porSku(sku);
     return n + ' × ' + (p ? p.nombre : sku);
   })
@@ -140,73 +164,68 @@ const resumenCarrito = () => unir(
 /* ═══════════════════════════════════════════════════════════════════════════
    CARRITO
    ═══════════════════════════════════════════════════════════════════════════ */
+/* El estado vive en carrito-nucleo.js (sin DOM, probado en Node). Aquí solo
+   se conecta al almacenamiento real y a la interfaz. */
+function almacenLocal() {
+  try { return window.localStorage; } catch { return null; }
+}
+const revisionesLocales = crearRevisionesLocales(window.indexedDB);
+const nucleoCarrito = crearNucleoCarrito({
+  almacen: almacenLocal(), esSku: sku => typeof sku === 'string' && !!porSku(sku), tope: TOPE_POR_LINEA,
+  revisiones: revisionesLocales,
+  bloquear: navigator.locks ? fn => navigator.locks.request(LLAVE_CARRITO, fn) : null
+});
+
 const Carrito = {
-  items: new Map(),   // sku -> cantidad
-  LLAVE: 'vq_carrito_v1',
-
-  cargar() {
-    try {
-      const raw = JSON.parse(localStorage.getItem(this.LLAVE) || '[]');
-      if (Array.isArray(raw)) {
-        raw.forEach(it => {
-          const p = porSku(it && it.sku);
-          const c = parseInt(it && it.cantidad, 10);
-          if (p && Number.isInteger(c) && c > 0) {
-            this.items.set(p.sku, Math.min(c, p.stock));
-          }
-        });
-      }
-    } catch (e) { /* localStorage bloqueado o corrupto: arrancamos vacíos */ }
+  LLAVE: LLAVE_CARRITO,
+  cargar() { return nucleoCarrito.prepararSnapshot(); },
+  sincronizar() {
+    const cambio = nucleoCarrito.sincronizar();
+    if (cambio) this.refrescar();
+    return cambio;
   },
 
-  guardar() {
-    try { localStorage.setItem(this.LLAVE, JSON.stringify(this.lista())); }
-    catch (e) { /* modo privado: el carrito vive solo en memoria */ }
+  capturar() {
+    this.sincronizar();
+    const snapshot = nucleoCarrito.snapshot();
+    return nucleoCarrito.porRevisar ? { ...snapshot, items: [], lineas: [] } : snapshot;
   },
-
-  lista() { return [...this.items].map(([sku, cantidad]) => ({ sku, cantidad })); },
-  piezas() { return [...this.items.values()].reduce((a, b) => a + b, 0); },
-
-  agregar(sku, cantidad) {
-    const p = porSku(sku); if (!p) return false;
-    const n = Math.max(1, Math.min(99, parseInt(cantidad, 10) || 1));
-    const total = Math.min(p.stock, (this.items.get(sku) || 0) + n);
-    this.items.set(sku, total);
-    this.cambio(); return true;
+  async confirmar() {
+    const antes = nucleoCarrito.snapshot();
+    const actual = await nucleoCarrito.prepararSnapshot();
+    if (antes.revision !== actual.revision || antes.disponibilidad !== actual.disponibilidad) this.refrescar();
+    return actual;
   },
+  lista() { return nucleoCarrito.porRevisar ? [] : nucleoCarrito.lista(); },
+  piezas() { return nucleoCarrito.porRevisar ? 0 : nucleoCarrito.piezas(); },
 
-  fijar(sku, cantidad) {
-    const p = porSku(sku); if (!p) return false;
-    const n = parseInt(cantidad, 10);
-    if (!Number.isInteger(n) || n <= 0) this.items.delete(sku);
-    else this.items.set(sku, Math.min(n, p.stock));
-    this.cambio(); return true;
+  async aplicar(ops, revision) {
+    const inicial = nucleoCarrito.snapshot();
+    const r = await nucleoCarrito.aplicar(ops, revision);
+    if (r.aplicado) {
+      this.cambio();
+      if (!r.despues.persistente) toast('El carrito se actualizó en esta página.');
+    }
+    else if (r.despues.revision !== inicial.revision || r.despues.disponibilidad !== inicial.disponibilidad) this.refrescar();
+    return r;
   },
-
-  quitar(sku) { this.items.delete(sku); this.cambio(); },
-  vaciar() { this.items.clear(); this.cambio(); },
-
-  /* Reemplaza el carrito completo. Es lo que usa el Asesor cuando arma un
-     pedido de varias líneas de una sola vez. */
-  reemplazar(lista) {
-    this.items.clear();
-    (lista || []).forEach(it => {
-      const p = porSku(it && it.sku);
-      const n = parseInt(it && it.cantidad, 10);
-      if (p && Number.isInteger(n) && n > 0) this.items.set(p.sku, Math.min(n, p.stock));
-    });
-    this.cambio();
+  agregar(sku, cantidad) { return this.aplicar([{ tipo: 'agregar', sku, cantidad }]); },
+  quitar(sku) { return this.aplicar([{ tipo: 'quitar', sku }]); },
+  async conciliar(folio, snapshot) {
+    const r = await nucleoCarrito.conciliar(folio, snapshot);
+    this.refrescar();
+    return r;
   },
 
   totales() {
     let subtotal = 0;
     const lineas = [];
-    this.items.forEach((cantidad, sku) => {
-      const p = porSku(sku); if (!p) return;
+    for (const { sku, cantidad } of this.lista()) {
+      const p = porSku(sku);
       const linea = p.precio * cantidad;
       lineas.push({ p, cantidad, linea });
       subtotal += linea;
-    });
+    }
     const gratis = subtotal >= CFG.envioGratisDesde;
     const envio = (subtotal === 0 || gratis) ? 0 : CFG.costoEnvio;
     return {
@@ -216,15 +235,25 @@ const Carrito = {
     };
   },
 
+  refrescar() {
+    $('#cart-n').textContent = nucleoCarrito.porRevisar ? '!' : this.piezas();
+    $('#cart-btn').setAttribute('aria-label', nucleoCarrito.porRevisar ? 'Abrir carrito por revisar' : 'Abrir carrito');
+    pintarDrawer();
+  },
+
   cambio() {
-    this.guardar();
-    const n = this.piezas();
-    $('#cart-n').textContent = n;
     const b = $('#cart-btn');
     b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse');
-    pintarDrawer();
+    this.refrescar();
   }
 };
+
+/* Otra pestaña o documento cambió el carrito; o este documento volvió del
+   BFCache con un mapa viejo en memoria. */
+addEventListener('storage', e => {
+  if (e.key === null || e.key === LLAVE_CARRITO || e.key === MARCA_CARRITO) Carrito.sincronizar();
+});
+addEventListener('pageshow', e => { if (e.persisted) Carrito.sincronizar(); });
 
 /* ════════════════════════════════════════════════════════════════════════════
    MEMORIA DE LA VISITA
@@ -238,8 +267,7 @@ const Carrito = {
    El carrito ya vivía en localStorage. Aquí se le añade lo que faltaba:
      · el hilo de la conversación (sessionStorage: dura lo que la pestaña,
        que es exactamente lo que dura una compra),
-     · los datos de entrega ya tecleados (localStorage: quien vuelve la
-       semana que viene no tiene por qué volver a escribir su dirección),
+     · los datos de entrega ya tecleados (sessionStorage),
      · la señal de que se fue a pagar y hay que recibirlo de vuelta.
 
    Nada de esto guarda tokens, llaves ni nada que sirva fuera de este
@@ -292,32 +320,20 @@ const Visitante = {
    tarifa de anteayer es peor que no tener tarifa, porque se dice con la misma
    seguridad. */
 const Envio = {
-  LLAVE: 'vq_envio_v1',
-  VIDA_MS: 6 * 60 * 60 * 1000,
   dato: null,
-
-  cargar() {
-    const d = Memoria.leer(this.LLAVE, true);
-    if (d && /^\d{5}$/.test(String(d.cp || '')) && Number.isInteger(d.costo_centavos)) {
-      this.dato = d;
-    }
-  },
-
+  secuencia: 0,
   recordar(d) {
-    this.dato = { ...d, cuando: Date.now() };
-    Memoria.escribir(this.LLAVE, this.dato, true);
+    this.dato = { ...d, revision: nucleoCarrito.snapshot().revision,
+      direccion: Comprador.datos.direccion, cuando: Date.now() };
   },
-
-  /* La cotización solo vale para el código postal con el que se pidió. */
   vigente() {
     const d = this.dato;
-    if (!d) return null;
-    if (Date.now() - (d.cuando || 0) > this.VIDA_MS) return null;
-    if (Comprador.datos.cp && Comprador.datos.cp !== d.cp) return null;
+    if (!d || d.revision !== nucleoCarrito.snapshot().revision ||
+        d.direccion !== Comprador.datos.direccion || d.cp !== Comprador.datos.cp ||
+        Date.now() - d.cuando > 6 * 60 * 60 * 1000) return null;
     return d;
   },
-
-  olvidar() { this.dato = null; Memoria.borrar(this.LLAVE, true); }
+  olvidar() { this.dato = null; this.secuencia++; }
 };
 
 /* La consulta que alimenta al veredicto de pago. Devuelve `{status, body}` en
@@ -341,39 +357,44 @@ async function consultarPedido(folio) {
 /* Cotiza el envío contra el SERVIDOR y lo recuerda. El costo y la fecha los
    decide envios.js —el mismo motor que usa el Asesor—: aquí solo se guarda lo
    que respondió. Devuelve la opción recomendada, o null si no se pudo. */
-async function cotizarEnvio(cp) {
+async function solicitarEnvio(cp) {
   if (!/^\d{5}$/.test(String(cp || ''))) return null;
-  /* Reloj corto y propio. El backend duerme en el plan gratuito de Render y
-     tarda ~50 s en levantar: esperarlo con los tres puntitos puestos convierte
-     «te digo cuánto cuesta el envío» en un minuto de pantalla muerta a mitad
-     del checkout. Doce segundos y se sigue con la tarifa estimada, que es lo
-     que el carrito ya enseñaba. */
+  const snapshot = Carrito.capturar();
+  const direccion = Comprador.datos.direccion;
+  const cpComprador = Comprador.datos.cp;
+  const secuencia = ++Envio.secuencia;
   const ctrl = new AbortController();
   const reloj = setTimeout(() => ctrl.abort(), 12000);
   try {
     const r = await fetch(CFG.backend + '/api/envio', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        cp_destino: String(cp),
-        items: Carrito.lista(),
-        direccion_destino: Comprador.datos.direccion || undefined
-      }),
+      body: JSON.stringify({ cp_destino: String(cp), items: snapshot.items,
+        direccion_destino: direccion || undefined }),
       signal: ctrl.signal
     });
     const d = await r.json();
-    if (!r.ok || !d.ok || !Array.isArray(d.opciones) || !d.opciones.length) return null;
+    if (secuencia !== Envio.secuencia || !vigenteCarrito(snapshot) ||
+        cpComprador !== Comprador.datos.cp || direccion !== Comprador.datos.direccion) return null;
+    if (!r.ok || !d.ok) return { error: d.error || 'No se pudo calcular el envío.' };
+    if (String(d.destino?.cp) !== cp || !Array.isArray(d.opciones)) return null;
     const rec = d.opciones.find(o => o.recomendada) || d.opciones[0];
-    Envio.recordar({
-      cp: (d.destino && d.destino.cp) ? String(d.destino.cp) : String(cp),
-      costo_centavos: rec.costo_centavos,
-      gratis: !!rec.envio_gratis,
-      servicio: rec.servicio || '',
-      texto: rec.texto || '',
-      destino: (d.destino && d.destino.estado) || ''
-    });
-    return rec;
+    if (!rec || !Number.isSafeInteger(rec.costo_centavos) || rec.costo_centavos < 0) return null;
+    return { d, rec };
   } catch { return null; }
   finally { clearTimeout(reloj); }
+}
+
+function recordarEnvio(cp, rec) {
+  Envio.recordar({ cp, costo_centavos: rec.costo_centavos, gratis: !!rec.envio_gratis,
+    servicio: rec.servicio || '', texto: rec.texto || '' });
+}
+
+async function cotizarEnvio(cp) {
+  const r = await solicitarEnvio(cp);
+  if (!r?.rec) return null;
+  recordarEnvio(cp, r.rec);
+  pintarTotalesEnvio(r.rec.costo_centavos);
+  return r.rec;
 }
 
 /* ════════════════════════════════════════════════════════════════════════════
@@ -560,7 +581,7 @@ function desglosePedido({ sinCp = false } = {}) {
   if (!t.lineas.length) return '';
 
   const e = Envio.vigente();
-  const envio = t.gratis ? 0 : (e ? e.costo_centavos : t.envio);
+  const envio = e ? e.costo_centavos : t.envio;
   const total = t.subtotal + envio;
 
   let txt = t.lineas
@@ -569,7 +590,7 @@ function desglosePedido({ sinCp = false } = {}) {
 
   const cp = Comprador.datos.cp;
   txt += '\n\nSubtotal: **' + mxn(t.subtotal) + '**';
-  if (t.gratis) txt += '\nEnvío: **gratis**';
+  if (e ? e.gratis : t.gratis) txt += '\nEnvío: **gratis**';
   else if (e) {
     txt += '\nEnvío' + (sinCp ? '' : ' a CP ' + e.cp) + ': **' + mxn(envio) + '**' +
            (e.texto ? ' · ' + e.texto : '');
@@ -591,7 +612,23 @@ function desglosePedido({ sinCp = false } = {}) {
 /* ── Panel del carrito ───────────────────────────────────────────────────── */
 function pintarDrawer() {
   const cont = $('#drawer-items'), pie = $('#drawer-pie');
+  const activo = document.activeElement;
+  const restaurarFoco = $('#drawer').contains(activo) && activo !== $('#drawer-x');
+  const skuActivo = activo?.closest('.ci')?.dataset.sku;
   const t = Carrito.totales();
+  const envioAutorizado = Envio.vigente();
+  const costo = envioAutorizado?.costo_centavos ?? t.envio;
+  const total = t.subtotal + costo;
+
+  if (nucleoCarrito.porRevisar) {
+    cont.innerHTML = '<div class="vacio" role="status"><p>No pudimos leer el carrito guardado. Puedes empezar un carrito nuevo o pedir ayuda por WhatsApp.</p></div>';
+    pie.innerHTML = '<button class="btn" data-reiniciar-carrito>Empezar un carrito nuevo</button>' +
+      '<a class="btn ghost" id="ayuda-carrito" target="_blank" rel="noopener" href="' +
+      esc(urlWhatsApp('Hola Valquiria, necesito ayuda para revisar mi carrito y cualquier pedido anterior.')) +
+      '">Pedir ayuda por WhatsApp</a>';
+    if (restaurarFoco) pie.querySelector('[data-reiniciar-carrito]').focus({ preventScroll: true });
+    return;
+  }
 
   if (!t.lineas.length) {
     cont.innerHTML = `
@@ -599,7 +636,8 @@ function pintarDrawer() {
         <p>Tu carrito está vacío.<br>¿Quieres que el Asesor te arme el pedido?</p>
         <button class="btn ia abrir-asesor"><span>Hablar con el Asesor</span></button>
       </div>`;
-    pie.innerHTML = `<a class="btn ghost" href="#/catalogo" data-cierra-drawer><span>Ver catálogo</span></a>`;
+    pie.innerHTML = `<a class="btn ghost" href="/catalogo/" data-cierra-drawer><span>Ver catálogo</span></a>`;
+    if (restaurarFoco) $('#drawer-x').focus({ preventScroll: true });
     return;
   }
 
@@ -620,10 +658,10 @@ function pintarDrawer() {
 
   pie.innerHTML = `
     <div class="tot-l"><span>Subtotal</span><span>${mxn(t.subtotal)}</span></div>
-    <div class="tot-l"><span>Envío</span><span id="env-costo">${t.gratis ? 'Gratis' : mxn(t.envio)}</span></div>
-    ${t.gratis ? '' : `<div class="tot-envio">Te faltan ${mxn(t.falta)} para envío gratis</div>`}
-    <div class="tot-l grande"><span>Total</span><span id="env-total">${mxn(t.total)}</span></div>
-    ${CFG.ivaIncluido ? `<div class="tot-iva" id="tot-iva">IVA ${CFG.ivaTasa}% incluido: ${mxn(ivaDe(t.total))}</div>` : ''}
+    <div class="tot-l"><span>Envío</span><span id="env-costo">${costo === 0 ? 'Gratis' : mxn(costo)}</span></div>
+    ${t.gratis || envioAutorizado ? '' : `<div class="tot-envio">Te faltan ${mxn(t.falta)} para envío gratis</div>`}
+    <div class="tot-l grande"><span>Total</span><span id="env-total">${mxn(total)}</span></div>
+    ${CFG.ivaIncluido ? `<div class="tot-iva" id="tot-iva">IVA ${CFG.ivaTasa}% incluido: ${mxn(ivaDe(total))}</div>` : ''}
 
     <!-- Calculador de envío. Va ANTES del botón de pagar a propósito: la
          pregunta "¿cuándo me llega?" se resuelve mientras el cliente todavía
@@ -638,6 +676,7 @@ function pintarDrawer() {
       <div id="env-res" class="env-res" role="status" aria-live="polite"></div>
     </div>
 
+    ${nucleoCarrito.persistente ? '' : '<p class="env-aviso" role="status">Este carrito no se conservará al cerrar o recargar.</p>'}
     <button class="btn" id="ir-pagar"><span>Pagar con Mercado Pago</span></button>
     <a class="btn ghost" id="ir-wa" href="#"><span>Cerrar por WhatsApp</span></a>
     <p class="pie-nota">
@@ -646,6 +685,14 @@ function pintarDrawer() {
     </p>`;
 
   montarCalculadorEnvio();
+  if (restaurarFoco) {
+    let siguiente = activo.id ? document.getElementById(activo.id) : null;
+    if (skuActivo) {
+      const fila = cont.querySelector(`.ci[data-sku="${CSS.escape(skuActivo)}"]`);
+      siguiente = fila?.querySelector(activo.dataset.d ? `[data-d="${activo.dataset.d}"]` : '[data-quitar]');
+    }
+    (siguiente || $('#drawer-x')).focus({ preventScroll: true });
+  }
 }
 
 /* ── Calculador de envío ──────────────────────────────────────────────────
@@ -654,92 +701,64 @@ function pintarDrawer() {
    porque nadie quiere teclearlo dos veces, y no identifica a nadie. */
 const CP_GUARDADO = 'vq_cp';
 
+function pintarTotalesEnvio(costoCentavos) {
+  const costo = $('#env-costo'), total = $('#env-total');
+  if (!costo || !total) return;
+  const totalCentavos = Carrito.totales().subtotal + costoCentavos;
+  costo.textContent = costoCentavos === 0 ? 'Gratis' : mxn(costoCentavos);
+  total.textContent = mxn(totalCentavos);
+  const iva = $('#tot-iva');
+  if (iva) iva.textContent = `IVA ${CFG.ivaTasa}% incluido: ${mxn(ivaDe(totalCentavos))}`;
+}
+
 function montarCalculadorEnvio() {
   const campo = $('#env-cp'), boton = $('#env-calc'), salida = $('#env-res');
   if (!campo || !boton) return;
-
-  try {
-    const guardado = localStorage.getItem(CP_GUARDADO);
-    if (guardado) { campo.value = guardado; calcularEnvio(); }
-  } catch { /* modo privado */ }
+  let solicitud = 0;
+  try { campo.value = Comprador.datos.cp || localStorage.getItem(CP_GUARDADO) || ''; }
+  catch { /* modo privado */ }
 
   campo.addEventListener('input', () => {
     campo.value = campo.value.replace(/[^0-9]/g, '').slice(0, 5);
+    solicitud++;
+    boton.disabled = false;
+    salida.textContent = '';
   });
   campo.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); calcularEnvio(); } });
   boton.addEventListener('click', calcularEnvio);
+  if (campo.value && !Envio.vigente() && $('#drawer').classList.contains('on')) calcularEnvio();
 
   async function calcularEnvio() {
     const cp = campo.value.trim();
-    if (cp.length !== 5) {
-      salida.innerHTML = '<span class="env-mal">Escribe los 5 dígitos de tu código postal.</span>';
+    if (!/^\d{5}$/.test(cp)) {
+      salida.textContent = 'Escribe los 5 dígitos de tu código postal.';
       return;
     }
+    const id = ++solicitud;
     salida.textContent = 'Calculando…';
     boton.disabled = true;
-    try {
-      const r = await fetch(CFG.backend + '/api/envio', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          cp_destino: cp,
-          items: Carrito.totales().lineas.map(l => ({ sku: l.p.sku, cantidad: l.cantidad })),
-          direccion_destino: Comprador.datos.direccion || undefined
-        })
-      });
-      const d = await r.json();
-      if (!d.ok) {
-        salida.innerHTML = `<span class="env-mal">${esc(d.error || 'No se pudo calcular el envío.')}</span>`;
-        return;
-      }
-      try { localStorage.setItem(CP_GUARDADO, cp); } catch {}
-
-      salida.innerHTML =
-        `<div class="env-dest">${esc(d.destino.estado)} · CP ${esc(d.destino.cp)}</div>` +
-        d.opciones.map(o => `
-          <div class="env-op${o.recomendada ? ' rec' : ''}">
-            <div class="env-op-l">
-              <b>${esc(o.paqueteria)} · ${esc(o.servicio)}</b>
-              <span>${esc(o.texto)}</span>
-            </div>
-            <span class="env-op-p">${esc(o.costo)}</span>
-          </div>`).join('') +
-        /* Si el número es de la tabla interna y no de una paquetería, se dice.
-           Prometer una tarifa que luego cambia cuesta más que no darla. */
-        (d.es_estimacion
-          ? '<p class="env-nota">Precio total estimado de envío de Valquiria. La guía definitiva se confirma al prepararlo.</p>'
-          : `<p class="env-nota">Precio total de envío de Valquiria, cotizado vía ${esc(d.fuente)}.</p>`);
-
-      /* El total del carrito se actualiza con la opción recomendada por la
-         política determinista. Enseñar un total que ignora el envío ya calculado es
-         la forma más rápida de que alguien abandone en el checkout. */
-      const rec = d.opciones.find(o => o.recomendada);
-      if (rec) {
-        /* Se recuerda para que el Asesor desglose el MISMO número. Que el
-           chat diga $150 y el carrito $170 es la forma más barata de que
-           alguien deje de creerse los dos. */
-        Envio.recordar({
-          cp: d.destino && d.destino.cp ? String(d.destino.cp) : cp,
-          costo_centavos: rec.costo_centavos,
-          gratis: !!rec.envio_gratis,
-          servicio: rec.servicio || '',
-          texto: rec.texto || ''
-        });
-        if (!Comprador.datos.cp) Comprador.fijar('cp', cp);
-        const costo = $('#env-costo'), total = $('#env-total');
-        if (costo) costo.textContent = rec.envio_gratis ? 'Gratis' : rec.costo;
-        const totalCentavos = Carrito.totales().subtotal + rec.costo_centavos;
-        if (total) total.textContent = mxn(totalCentavos);
-        /* El IVA se recalcula con el total nuevo: dejarlo con el importe
-           anterior es peor que no enseñarlo. */
-        const iva = $('#tot-iva');
-        if (iva) iva.textContent = `IVA ${CFG.ivaTasa}% incluido: ${mxn(ivaDe(totalCentavos))}`;
-      }
-    } catch {
-      salida.innerHTML = '<span class="env-mal">No se pudo consultar el envío. Intenta de nuevo.</span>';
-    } finally {
-      boton.disabled = false;
+    const resultado = await solicitarEnvio(cp);
+    if (id !== solicitud || !campo.isConnected || campo.value.trim() !== cp) return;
+    boton.disabled = false;
+    if (!resultado?.rec) {
+      salida.textContent = resultado?.error || 'La cotización no está disponible. Vuelve a calcular.';
+      return;
     }
+    const { d, rec } = resultado;
+    try { localStorage.setItem(CP_GUARDADO, cp); } catch { /* modo privado */ }
+    Comprador.fijar('cp', cp);
+    recordarEnvio(cp, rec);
+    salida.innerHTML =
+      `<div class="env-dest">${esc(d.destino.estado)} · CP ${esc(cp)}</div>` +
+      d.opciones.map(o => `
+        <div class="env-op${o.recomendada ? ' rec' : ''}">
+          <div class="env-op-l"><b>${esc(o.paqueteria)} · ${esc(o.servicio)}</b><span>${esc(o.texto)}</span></div>
+          <span class="env-op-p">${esc(o.costo)}</span>
+        </div>`).join('') +
+      (d.es_estimacion
+        ? '<p class="env-nota">Precio total estimado de envío de Valquiria. La guía definitiva se confirma al prepararlo.</p>'
+        : `<p class="env-nota">Precio total de envío de Valquiria, cotizado vía ${esc(d.fuente)}.</p>`);
+    pintarTotalesEnvio(rec.costo_centavos);
   }
 }
 
@@ -893,11 +912,40 @@ const Viewport = {
   }
 };
 
+let disparadorDrawer = null;
+let fondoDrawer = [];
 function abrirDrawer(v) {
-  $('#drawer').classList.toggle('on', v);
-  $('#velo').classList.toggle('on', v);
-  $('#drawer').setAttribute('aria-hidden', v ? 'false' : 'true');
-  v ? BloqueoScroll.pedir('drawer') : BloqueoScroll.soltar('drawer');
+  const drawer = $('#drawer'), velo = $('#velo');
+  if (drawer.classList.contains('on') === v) return;
+  drawer.classList.toggle('on', v);
+  velo.classList.toggle('on', v);
+  drawer.inert = !v;
+  drawer.setAttribute('aria-hidden', String(!v));
+  if (v) {
+    disparadorDrawer = document.activeElement;
+    fondoDrawer = [...document.body.children].filter(el => el !== drawer && el !== velo && !el.inert);
+    for (const elemento of fondoDrawer) elemento.inert = true;
+    BloqueoScroll.pedir('drawer');
+    $('#drawer-x').focus({ preventScroll: true });
+  } else {
+    for (const elemento of fondoDrawer) elemento.inert = false;
+    fondoDrawer = [];
+    BloqueoScroll.soltar('drawer');
+    const foco = disparadorDrawer?.isConnected && disparadorDrawer !== document.body ? disparadorDrawer : $('#cart-btn');
+    foco.focus({ preventScroll: true });
+    disparadorDrawer = null;
+  }
+}
+
+function contenerTabDrawer(e) {
+  const drawer = $('#drawer');
+  const controles = [...drawer.querySelectorAll('button:enabled, a[href], input:enabled')].filter(el => el.getClientRects().length);
+  if (!controles.length) return;
+  const activo = controles.indexOf(document.activeElement);
+  const punto = activo < 0 ? (e.shiftKey ? 0 : -1) : activo;
+  const siguiente = (punto + (e.shiftKey ? -1 : 1) + controles.length) % controles.length;
+  e.preventDefault();
+  controles[siguiente].focus();
 }
 
 /* ── Pedido en texto, para WhatsApp ───────────────────────────────────────
@@ -945,6 +993,11 @@ const urlWhatsApp = txt => `https://wa.me/${CFG.whatsapp}?text=${encodeURICompon
    seguro si el estado está escrito ANTES de saltar, y eso es justo lo que
    hace `guardarAntesDeSaltar`. */
 const PAGO_EN_CURSO = 'vq_pago_en_curso';
+const Intentos = crearIntentosCheckout({
+  almacen: almacenLocal(),
+  revisiones: revisionesLocales,
+  bloquear: navigator.locks ? fn => navigator.locks.request(LLAVE_INTENTOS, fn) : null
+});
 
 /* El único destino al que este sitio manda a alguien fuera de sí mismo por
    dinero es Mercado Pago. Comprobarlo cuesta cuatro líneas y cierra la puerta
@@ -964,30 +1017,18 @@ function esLinkDeMercadoPago(url) {
 function guardarAntesDeSaltar(datos) {
   Asesor.recordar();
   Comprador.guardar();
-  Carrito.guardar();
   Memoria.escribir(PAGO_EN_CURSO, { ...datos, cuando: Date.now() });
 }
 
-/* Snapshot común para Asesor y checkout: sólo SKU/cantidad, copia separada
-   y orden determinista. Un carrito vacío también es un snapshot válido. */
-function snapshotCarrito(items) {
-  if (!Array.isArray(items) || !items.every(it => it && typeof it.sku === 'string' &&
-      Number.isInteger(it.cantidad) && it.cantidad > 0)) return null;
-  return items.map(({ sku, cantidad }) => ({ sku, cantidad }))
-    .sort((a, b) => a.sku < b.sku ? -1 : a.sku > b.sku ? 1 : 0);
+function vigenteCarrito(snapshot) {
+  const actual = Carrito.capturar();
+  return !nucleoCarrito.porRevisar && actual.revision === snapshot.revision && actual.persistente === snapshot.persistente;
 }
 
-function carritoCoincideConSnapshot(items) {
-  const enviado = snapshotCarrito(items);
-  const actual = snapshotCarrito(Carrito.lista());
-  return enviado !== null && actual !== null && enviado.length === actual.length &&
-    enviado.every((it, i) => it.sku === actual[i].sku && it.cantidad === actual[i].cantidad);
-}
-
-/* Un enlace generado pertenece a las líneas enviadas a /api/pago.
-   A diferencia del Asesor, un enlace nunca corresponde a un carrito vacío. */
-function carritoCoincideConPago(items) {
-  return Array.isArray(items) && items.length > 0 && carritoCoincideConSnapshot(items);
+async function checkoutVigente(snapshot, comprador) {
+  const actual = await Carrito.confirmar();
+  return actual.persistente && actual.revision === snapshot.revision &&
+    JSON.stringify(comprador) === JSON.stringify(Comprador.paraServidor());
 }
 
 /**
@@ -1001,9 +1042,11 @@ function adoptarDesgloseDelServidor(d) {
 
   const t = Carrito.totales();
   const e = Envio.vigente();
-  const antes = t.subtotal + (t.gratis ? 0 : (e ? e.costo_centavos : t.envio));
+  const antes = t.subtotal + (e?.costo_centavos ?? t.envio);
 
-  if (d.envio && /^\d{5}$/.test(String(d.envio.cp || ''))) {
+  if (d.envio && /^\d{5}$/.test(String(d.envio.cp || '')) &&
+      Number.isSafeInteger(d.envio.costo_centavos) && d.envio.costo_centavos >= 0) {
+    Envio.secuencia++;
     Envio.recordar({
       cp: String(d.envio.cp),
       costo_centavos: d.envio.costo_centavos,
@@ -1011,6 +1054,7 @@ function adoptarDesgloseDelServidor(d) {
       servicio: d.envio.servicio || '',
       texto: d.envio.texto || ''
     });
+    pintarTotalesEnvio(d.envio.costo_centavos);
   }
 
   if (antes === d.total_centavos) return null;
@@ -1026,6 +1070,8 @@ let pagoEnVuelo = false;
 
 async function irAPagar(boton) {
   if (pagoEnVuelo) return;
+  Carrito.sincronizar();
+  if (nucleoCarrito.porRevisar) { abrirDrawer(true); return; }
   const t = Carrito.totales();
   if (!t.lineas.length) return;
 
@@ -1048,26 +1094,43 @@ async function irAPagar(boton) {
 
   try {
     if (boton) { boton.innerHTML = '<span>Generando link…</span>'; boton.disabled = true; }
-    const itemsSolicitados = Carrito.lista();
+    const snapshot = await Carrito.confirmar();
+    const comprador = Comprador.paraServidor();
+    if (!snapshot.persistente) throw new Error('intento_no_persistente');
+    if (!snapshot.items.length) throw new Error('checkout_obsoleto');
+    const vigente = () => checkoutVigente(snapshot, comprador);
+    const preparado = await Intentos.preparar(snapshot, comprador, Visitante.id());
+    if (!preparado) throw new Error('intento_por_conciliar');
+    const pedidoAnterior = !mismosItemsCheckout(preparado.snapshot.items, snapshot.items);
+    const intento = await Intentos.iniciar(preparado.id, vigente, pedidoAnterior);
+    if (!intento || !await vigente()) throw new Error('checkout_obsoleto');
     const ctrl = new AbortController();
     reloj = setTimeout(() => ctrl.abort(), CFG.timeoutMs);
-    const r = await fetch(CFG.backend + '/api/pago', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        items: itemsSolicitados,
-        comprador: Comprador.paraServidor(),
-        visitante: Visitante.id()
-      }), signal: ctrl.signal
-    });
-    const data = await r.json();
+    let r, data;
+    try {
+      r = await fetch(CFG.backend + '/api/pago', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': intento.id },
+        body: JSON.stringify({ items: intento.snapshot.items, comprador, visitante: intento.visitante,
+          ...(intento.soloConsulta ? { recuperar_intento: true } : {}) }),
+        signal: ctrl.signal
+      });
+      data = await r.json();
+    } catch (error) {
+      await Intentos.registrarRespuesta(intento.id, null, false).catch(() => {});
+      throw error;
+    }
+    const enlaceValidado = r.ok && esLinkDeMercadoPago(data?.url) && !!folioDeLaUrl(data?.folio);
+    const terminal = data?.estado_intento === 'terminal' && data.intento_confirmado === intento.id;
+    if (!await Intentos.registrarRespuesta(intento.id, data, enlaceValidado)) throw new Error('checkout_obsoleto');
 
-    // Una mutación mientras la petición estaba en vuelo invalida el enlace.
-    // No se recotiza automáticamente: eso crearía otra reserva/preferencia.
-    if (!carritoCoincideConPago(itemsSolicitados)) throw new Error('El carrito cambió durante el checkout');
+    // La orden puede existir aunque el carrito cambie. El intento se conserva.
+    if (!await vigente()) throw new Error('checkout_obsoleto');
+    if (terminal) throw new Error('terminal');
+    if (pedidoAnterior) throw new Error(enlaceValidado ? 'intento_anterior_recuperado' : 'intento_por_conciliar');
 
     /* El servidor dice QUÉ dato le falta. Se convierte en la siguiente
        pregunta del Asesor, no en un error rojo sin salida. */
-    if (r.status === 400 && Array.isArray(data.faltan) && data.faltan.length) {
+    if (r.status === 400 && Array.isArray(data?.faltan) && data.faltan.length) {
       if (boton) { boton.innerHTML = original; boton.disabled = false; }
       abrirDrawer(false);
       Asesor.abrir();
@@ -1075,8 +1138,13 @@ async function irAPagar(boton) {
       return;
     }
 
-    if (!r.ok || !data.url) throw new Error(data.error || 'Sin link de pago');
-    if (!esLinkDeMercadoPago(data.url)) throw new Error('link de pago no reconocido');
+    if (!enlaceValidado) {
+      const estado = data?.estado_intento;
+      const error = new Error(['incierto', 'en_curso'].includes(estado) ? estado : 'checkout_no_disponible');
+      if (error.message === estado) error.mensaje = data.error;
+      else if (r.status === 503 && typeof data?.error === 'string') error.detalle = data.error.slice(0, 350);
+      throw error;
+    }
 
     /* EL TOTAL DE LA PANTALLA SE SUSTITUYE POR EL DEL SERVIDOR, Y SI CAMBIA,
        NO SE SALTA.
@@ -1090,7 +1158,8 @@ async function irAPagar(boton) {
        Ahora el desglose del servidor entra al mismo sitio del que sale el que
        se enseña, y si el total cambió se enseña el bueno y se espera un
        segundo toque. El link ya está creado: confirmar no genera otro. */
-    const listo = { url: data.url, folio: data.folio || '', total: data.total || '', items: itemsSolicitados };
+    const listo = { url: data.url, folio: data.folio, total: data.total || '', snapshot, comprador,
+      snapshotCompra: intento.snapshot, id: intento.id };
     const cambio = adoptarDesgloseDelServidor(data.desglose);
 
     if (cambio) {
@@ -1111,7 +1180,7 @@ async function irAPagar(boton) {
     guardarAntesDeSaltar({
       folio: listo.folio,
       total: listo.total,
-      items: Carrito.lista()
+      items: listo.snapshotCompra.items, snapshot: listo.snapshotCompra, id: listo.id
     });
     location.href = listo.url;
   } catch (e) {
@@ -1121,17 +1190,26 @@ async function irAPagar(boton) {
        exactamente lo que Safari bloquea. */
     abrirDrawer(false);
     Asesor.abrir();
-    Asesor.burbuja('bot', md(
-      'No pude generar el link de pago en este momento. Tu pedido **no se ha ' +
-      'perdido**: sigue aquí.\n\n' + desglosePedido() +
-      '\n\nPuedo pasártelo por WhatsApp y lo cerramos con una persona.'));
-    Asesor.acciones([
-      { tipo:'whatsapp', rotulo:'Cerrar por WhatsApp', texto: textoPedido(folio()) },
-      { tipo:'pago' }
-    ]);
+    const mensajes = {
+      checkout_obsoleto: 'Tu carrito cambió durante el checkout. Si se generó un enlace, corresponde al intento anterior.',
+      intento_por_conciliar: 'Hay un intento anterior por conciliar. Conservamos tu carrito. Escríbenos para revisar ese intento.',
+      intento_anterior_recuperado: 'Recuperamos el enlace de tu pedido anterior. Si quieres revisarlo, escríbenos por WhatsApp.',
+      intentos_por_revisar: 'No pudimos comprobar si ya se inició un pago en este navegador. Tu carrito sigue guardado. Escríbenos por WhatsApp para revisar el pedido.',
+      intento_no_persistente: 'No pudimos guardar la identidad de esta compra. Conservamos el carrito en esta página.',
+      terminal: 'El intento anterior ya concluyó. Puedes iniciar otra compra si quieres volver a pedir estos productos.'
+    };
+    const msg = mensajes[e.message] || e.mensaje ||
+      'No pude generar el link de pago en este momento. Tu carrito sigue aquí.' + (e.detalle ? ' ' + e.detalle : '');
+    Asesor.burbuja('bot', md(msg + '\n\n' + desglosePedido()));
+    const revisar = ['incierto', 'intento_por_conciliar', 'intentos_por_revisar', 'intento_anterior_recuperado'].includes(e.message);
+    const acciones = [{ tipo:'whatsapp', rotulo: revisar ? 'Revisar por WhatsApp' : 'Cerrar por WhatsApp',
+      texto: revisar ? 'Hola Valquiria, quisiera revisar el estado de un intento de pago anterior.' : textoPedido(folio()) }];
+    if (!revisar && e.message !== 'intento_no_persistente') acciones.push({ tipo:'pago' });
+    Asesor.acciones(acciones);
     Asesor.recordar();
   } finally {
     clearTimeout(reloj);
+    if (boton) { boton.innerHTML = original; boton.disabled = false; }
     pagoEnVuelo = false;
   }
 }
@@ -1154,7 +1232,7 @@ async function recibirDePago() {
   const enCurso = Memoria.leer(PAGO_EN_CURSO);
   const params = parametrosVisita();
   const folioPrevio = folioDeLaUrl(params.get('external_reference')) ||
-                      (enCurso && enCurso.folio) || '';
+                      folioDeLaUrl(enCurso?.folio);
 
   /* Nadie viene de pagar: alguien abrió /gracias a pelo, o llegó por un enlace
      viejo. Aquí NO se dice nada. */
@@ -1225,7 +1303,7 @@ async function recibirDePago() {
     'Estoy **confirmando tu pago** con Mercado Pago' +
     (folioPrevio ? ', folio **' + folioPrevio + '**' : '') + '. Un momento…'));
 
-  const { estado, folio, vaciarCarrito } = await decidirVeredicto({
+  const { estado, folio, pedido } = await decidirVeredicto({
     params,
     enCurso,
     consultar: consultarPedido
@@ -1233,14 +1311,26 @@ async function recibirDePago() {
 
   if (esperando) esperando.remove();
 
-  const desglose = desglosePedido();
+  const intento = Intentos.porFolio(folio) || (enCurso?.folio === folio ? enCurso : null);
+  let revisar = false;
+  if (estado === 'aprobado') {
+    const r = await Carrito.conciliar(folio, pedido?.folio === folio ? intento?.snapshot : null);
+    revisar = r.revisar;
+    if (r.aplicada) Envio.olvidar();
+    if (intento && enCurso?.id && intento.id === enCurso.id) Comprador.olvidar();
+  }
+  if (intento?.id && pedido?.folio === folio && ['aprobado', 'fallo'].includes(estado)) {
+    await Intentos.cerrarPorFolio(intento.id, folio).catch(() => {});
+  }
+
+  const desglose = estado === 'aprobado' ? '' : desglosePedido();
   pintarSlot(estado, folio, desglose);
   pintarCabecera(estado);
 
   const mensaje =
     estado === 'aprobado'
       ? '**Pago confirmado.**' + (folio ? ' Tu folio es **' + folio + '**.' : '') +
-        (desglose ? '\n\nEsto es lo que compraste:\n\n' + desglose : '') +
+        (revisar ? '\n\nConservé las líneas que necesitan revisión antes de reconciliar el carrito.' : '') +
         '\n\nTe llega el comprobante de Mercado Pago al correo y la guía en cuanto salga.'
     : estado === 'fallo'
       ? 'El pago no se completó, así que **aquí sigue tu pedido** tal como lo dejaste:' +
@@ -1280,17 +1370,7 @@ async function recibirDePago() {
   }
   Asesor.recordar();
 
-  Memoria.borrar(PAGO_EN_CURSO);
-
-  /* EL CARRITO SOLO SE VACÍA CON UN APROBADO DEL SERVIDOR. Ni con la URL, ni
-     con un «probablemente», ni con el silencio del backend. */
-  if (vaciarCarrito) {
-    Carrito.vaciar();
-    Envio.olvidar();
-    /* Los datos de entrega ya cumplieron su función y no tienen por qué
-       quedarse esperando al siguiente que use esta computadora. */
-    Comprador.olvidar();
-  }
+  if (enCurso?.folio === folio && ['aprobado', 'fallo'].includes(estado)) Memoria.borrar(PAGO_EN_CURSO);
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
@@ -1301,40 +1381,22 @@ function pintarCatalogo() {
   if (!grid || grid.dataset.listo) return;
   grid.dataset.listo = '1';
 
-  grid.innerHTML = PRODUCTOS.map(p => `
-    <article class="card" data-sku="${esc(p.sku)}">
-      <div class="media">
-        <img src="${esc(p.img)}" alt="${esc(p.nombre)}" loading="lazy">
-        <div class="scan"></div>
-      </div>
-      <div class="card-body">
-        <span class="sku">SKU ${esc(p.sku)}</span>
-        <h3>${esc(p.nombre)}</h3>
-        <p class="desc">${esc(p.corto)}</p>
-        <div class="price">
-          <span class="now">${mxn(p.precio)}</span>
-          <span class="was">${mxn(p.regular)}</span>
-        </div>
-        <div class="buy">
-          <div class="qty">
-            <button data-d="-1" aria-label="Quitar uno">−</button>
-            <input type="number" value="1" min="1" max="99" aria-label="Cantidad de ${esc(p.nombre)}">
-            <button data-d="1" aria-label="Agregar uno">+</button>
-          </div>
-          <button class="add"><span>Agregar</span></button>
-        </div>
-      </div>
-    </article>`).join('');
+  /* /catalogo/ llega con las tarjetas ya escritas en HTML (indexables y
+     visibles sin JavaScript), generadas con la MISMA plantilla. Aquí solo se
+     hidratan; si la rejilla viene vacía, se pinta. */
+  if (!grid.querySelector('.card')) grid.innerHTML = PRODUCTOS.map(tarjetaProducto).join('');
+  grid.querySelectorAll('.buy[hidden]').forEach(b => { b.hidden = false; });
 
-  /* Cada tarjeta también se imprime al entrar en pantalla. */
+  /* La impresión por capas de cada tarjeta se conserva, pero solo para las
+     que todavía no se ven: una tarjeta ya visible no se borra para volver a
+     imprimirse, y sin escena o con movimiento reducido se quedan completas. */
+  const sinMovimiento = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (sinMovimiento || !('IntersectionObserver' in window)) return;
   const io = new IntersectionObserver(es => {
     es.forEach(en => {
       if (!en.isIntersecting) return;
       io.unobserve(en.target);
       const m = en.target.querySelector('.media');
-      if (VQ.escena.reducido) {
-        m.style.setProperty('--built', '100%'); m.style.setProperty('--f', 1); return;
-      }
       let s = 0; const N = 30;
       m.style.setProperty('--scan', 1);
       const iv = setInterval(() => {
@@ -1345,12 +1407,25 @@ function pintarCatalogo() {
       }, 35);
     });
   }, { threshold: .3 });
-  $$('.card').forEach(c => io.observe(c));
+  grid.querySelectorAll('.card').forEach(c => {
+    if (c.getBoundingClientRect().top < innerHeight) return;
+    const m = c.querySelector('.media');
+    m.style.setProperty('--built', '0%'); m.style.setProperty('--f', 0);
+    io.observe(c);
+  });
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    ROUTER
    ═══════════════════════════════════════════════════════════════════════════ */
+/* Destinos públicos de cada ruta para las páginas que no son la SPA. */
+const URL_LIMPIA = {
+  '/': '/', '/dental': '/dental/', '/ia': '/ia/', '/3d': '/3d/', '/pack': '/pack/',
+  '/lux': '/llum/', '/llum': '/llum/', '/catalogo': '/catalogo/', '/filosofia': '/#filosofia',
+  '/contacto': '/#contacto', '/privacidad': '/#privacidad', '/terminos': '/#terminos',
+  '/gracias': '/#/gracias'
+};
+
 const RUTAS = {
   '/':           { vista:'v-hub',        fig:'valquiria', tope:1,    lado:1,  titulo:'Valquiria Inc. | Manufactura Aditiva, Tecnología Dental e IA' },
   '/dental':     { vista:'v-dental',     fig:'diente',    tope:1,    lado:-1, titulo:'Valquiria Dental — Modelos anatómicos con nervio sintético' },
@@ -1360,7 +1435,10 @@ const RUTAS = {
      caía antes de la cavidad y el sello — se veía una losa, no un empaque.
      Con .88 todo el detalle imprime y la esquina alta queda en obra. */
   '/pack':       { vista:'v-pack',       fig:'empaque',   tope:.88,  lado:1,  titulo:'Valquiria Pack — Empaque termoformado a la medida' },
-  '/lux':        { vista:'v-lux',        fig:'lampara',   tope:.68,  lado:-1, titulo:'Valquiria Lux — Iluminación impresa' },
+  /* Valquiria Llum (antes Lux). `/lux` se conserva como alias histórico de la
+     misma vista; `v-lux` y `lampara` son identificadores técnicos. */
+  '/llum':       { vista:'v-lux',        fig:'lampara',   tope:.68,  lado:-1, titulo:'Valquiria Llum — Iluminación impresa' },
+  '/lux':        { vista:'v-lux',        fig:'lampara',   tope:.68,  lado:-1, titulo:'Valquiria Llum — Iluminación impresa' },
   '/catalogo':   { vista:'v-catalogo',   fig:null, titulo:'Catálogo — Valquiria Dental' },
   /* Mercado Pago devuelve al cliente aquí después de pagar. */
   '/gracias':    { vista:'v-gracias',    fig:null, titulo:'Gracias por tu pedido — Valquiria Inc.' },
@@ -1402,13 +1480,56 @@ const rutaActual = () => {
   };
   if (anclasHome[fragmento]) return anclasHome[fragmento];
   const h = fragmento || '/';
-  return RUTAS[h] ? h : '/';
+  return Object.hasOwn(RUTAS, h) ? h : '/';
 };
 
 let rutaViva = null;
 
+/* La escena se pide la primera vez que una ruta muestra figura. Si no llega,
+   la vista se queda sin pieza y todo lo demás sigue funcionando. */
+let escenaIniciada = false;
+function iniciarEscena(esc) {
+  if (!esc || esc.inerte) return false;
+  if (escenaIniciada) return true;
+  try {
+    esc.init();
+    escenaIniciada = esc.disponible();
+    return escenaIniciada;
+  }
+  catch (err) {
+    /* Una excepción al iniciar WebGL no puede tumbar el sitio: la escena se
+       da por perdida en esta visita y todo sigue sin figura. */
+    console.warn('[valquiria] la escena 3D falló al iniciar; el sitio sigue sin ella:', err && err.message);
+    window.VQ.escena = ESCENA_INERTE;
+    escenaPedida = Promise.resolve(null);
+    return false;
+  }
+}
+
+async function conEscena(clave, fn) {
+  const esc = await cargarEscena();
+  if (rutaViva !== clave || rutaActual() !== clave || !iniciarEscena(esc)) return;
+  fn(esc);
+}
+
+/* La lectura de capas sale de la geometría real de la pieza, así que se
+   escribe cuando la escena existe, no antes. */
+function pintarLecturaCapas(R, esc) {
+  const vista = document.getElementById(R.vista);
+  const lectura = vista && vista.querySelector('[data-capas]');
+  if (!lectura || !R.fig) return;
+  const capas = esc.capasDe(R.fig);
+  const hechas = Math.round((R.tope || 1) * capas);
+  lectura.textContent = hechas >= capas
+    ? capas + ' capas · división activa'
+    : 'capa ' + hechas + ' de ' + capas;
+}
+
 function navegar(primera) {
   const clave = rutaActual();
+  /* La tienda dejó de ser una vista de la SPA: vive en /catalogo/. `replace`
+     para que «Atrás» vuelva a la vista anterior y no a este salto. */
+  if (clave === '/catalogo') { location.replace('/catalogo/'); return; }
   if (clave === rutaViva && !primera) return;
   rutaViva = clave;
   const R = RUTAS[clave];
@@ -1429,14 +1550,17 @@ function navegar(primera) {
   $$('[data-ruta]').forEach(a => a.classList.toggle('act', a.dataset.ruta === clave));
 
   if (R.fig) {
-    VQ.escena.atenuar(1);
-    /* arrancar() solo sirve si la figura ya está muestreada. No siempre lo
-       está: si el visitante cambia de sección mientras carga el preloader, la
-       ruta al terminar ya no es la que se muestreó al empezar. En ese caso hay
-       que pasar por mostrar(), que sabe encolar y esperar. */
-    if (!primera || !VQ.escena.arrancar(R.fig, R.tope)) {
-      VQ.escena.mostrar(R.fig, R.tope, R.lado);
-    }
+    // La vista y los controles ya están disponibles antes de inicializar WebGL.
+    setTimeout(() => {
+      if (rutaViva !== clave) return;
+      conEscena(clave, esc => {
+        esc.atenuar(1);
+        if (!primera || !esc.arrancar(R.fig, R.tope)) esc.mostrar(R.fig, R.tope, R.lado);
+        pintarLecturaCapas(R, esc);
+        if (primera) esc.precargar(['valquiria','diente','cyborg','engrane','lampara','empaque']
+          .filter(id => id !== R.fig));
+      });
+    }, 0);
     $('#riel').classList.add('on');
   } else {
     VQ.escena.atenuar(0);
@@ -1457,17 +1581,7 @@ function navegar(primera) {
       void barra.offsetWidth;
       barra.style.width = ((R.tope || 1) * 100) + '%';
     }
-    const lectura = vista.querySelector('[data-capas]');
-    if (lectura && R.fig) {
-      const capas = VQ.escena.capasDe(R.fig);
-      const hechas = Math.round((R.tope || 1) * capas);
-      lectura.textContent = hechas >= capas
-        ? capas + ' capas · división activa'
-        : 'capa ' + hechas + ' de ' + capas;
-    }
   }
-
-  if (clave === '/catalogo') pintarCatalogo();
 
   /* La vuelta de Mercado Pago. NO se vacía el carrito aquí: `recibirDePago`
      enseña primero qué se compró y solo entonces lo vacía, y únicamente si
@@ -1479,10 +1593,10 @@ function navegar(primera) {
   if (!primera) window.scrollTo({ top: 0, behavior: 'instant' in document.documentElement.style ? 'instant' : 'auto' });
 }
 
-addEventListener('hashchange', () => navegar(false));
+if (PAGINA === 'spa') addEventListener('hashchange', () => navegar(false));
 // Las entradas SPA también difieren en query (`ir`): al recorrerlas puede
 // emitirse popstate sin hashchange. Ambos pasan por el mismo router idempotente.
-addEventListener('popstate', () => navegar(false));
+if (PAGINA === 'spa') addEventListener('popstate', () => navegar(false));
 
 /* ── Menú móvil ──────────────────────────────────────────────────────────── */
 function cerrarMenu() {
@@ -1507,41 +1621,46 @@ $('#burger').addEventListener('click', () => {
    mantienen cortas a propósito: es texto vertical dentro de un carril de alto
    fijo, y una etiqueta larga se recortaría.
    ═══════════════════════════════════════════════════════════════════════════ */
-const rielFill = $('#riel-fill'), rielHead = $('#riel-head'),
-      rielZ = $('#riel-z'), rielCapa = $('#riel-capa'), rielSec = $('#riel-sec');
-
-for (let i = 1; i < 8; i++) {
-  const t = document.createElement('div');
-  t.className = 'riel-tick'; t.style.top = (i * 12.5) + '%';
-  $('#riel-track').appendChild(t);
-}
-
-const ETIQUETA = { imprime:'Imprimiendo', retrae:'Retrayendo', espera:'En espera' };
 let lineasHero = [];
 
-VQ.escena.alProgresar(function (e) {
-  const capas = VQ.escena.capasDe(e.figura);
-  const pct = (e.p * 100).toFixed(2);
-  rielFill.style.height = pct + '%';
-  rielHead.style.top = pct + '%';
-  rielZ.textContent = (VQ.escena.mmDe(e.figura) * e.p).toFixed(2) + ' mm';
-  /* Formato compacto: el carril del riel mide 62px y "Capa 007 / 201" no cabe
-     sin desbordarse sobre el contenido. */
-  rielCapa.textContent = 'Capa ' + String(Math.round(e.p * capas)).padStart(3, '0') + '/' + capas;
+function montarRielPortada() {
+  const track = $('#riel-track');
+  const rielFill = $('#riel-fill'), rielHead = $('#riel-head'),
+        rielZ = $('#riel-z'), rielCapa = $('#riel-capa'), rielSec = $('#riel-sec');
 
-  const listo = e.fase === 'listo';
-  const txt = listo ? (e.tope >= 1 ? 'Pieza lista' : 'En proceso') : (ETIQUETA[e.fase] || 'Muestreando');
-  if (rielSec.textContent !== txt) rielSec.textContent = txt;
-  rielSec.classList.toggle('listo', listo && e.tope >= 1);
-
-  /* En el hub las líneas del titular las revela el cabezal al alcanzarlas. */
-  if (e.figura === 'valquiria' && rutaViva === '/') {
-    for (let i = 0; i < lineasHero.length; i++) {
-      if (e.p >= parseFloat(lineasHero[i].dataset.at)) lineasHero[i].classList.add('built');
-    }
+  for (let i = 1; i < 8; i++) {
+    const t = document.createElement('div');
+    t.className = 'riel-tick'; t.style.top = (i * 12.5) + '%';
+    track.appendChild(t);
   }
 
-});
+  const ETIQUETA = { imprime:'Imprimiendo', retrae:'Retrayendo', espera:'En espera' };
+  lineasHero = $$('#v-hub [data-at]');
+
+  VQ.escena.alProgresar(function (e) {
+    const capas = VQ.escena.capasDe(e.figura);
+    const pct = (e.p * 100).toFixed(2);
+    rielFill.style.height = pct + '%';
+    rielHead.style.top = pct + '%';
+    rielZ.textContent = (VQ.escena.mmDe(e.figura) * e.p).toFixed(2) + ' mm';
+    /* Formato compacto: el carril del riel mide 62px y "Capa 007 / 201" no cabe
+       sin desbordarse sobre el contenido. */
+    rielCapa.textContent = 'Capa ' + String(Math.round(e.p * capas)).padStart(3, '0') + '/' + capas;
+
+    const listo = e.fase === 'listo';
+    const txt = listo ? (e.tope >= 1 ? 'Pieza lista' : 'En proceso') : (ETIQUETA[e.fase] || 'Muestreando');
+    if (rielSec.textContent !== txt) rielSec.textContent = txt;
+    rielSec.classList.toggle('listo', listo && e.tope >= 1);
+
+    /* En el hub las líneas del titular las revela el cabezal al alcanzarlas. */
+    if (e.figura === 'valquiria' && rutaViva === '/') {
+      for (let i = 0; i < lineasHero.length; i++) {
+        if (e.p >= parseFloat(lineasHero[i].dataset.at)) lineasHero[i].classList.add('built');
+      }
+    }
+
+  });
+}
 
 /* ═══════════════════════════════════════════════════════════════════════════
    ASESOR
@@ -1565,45 +1684,32 @@ VQ.escena.alProgresar(function (e) {
    sitio ocurre sin que él lo pida.
    ═══════════════════════════════════════════════════════════════════════════ */
 const AccionesAsesor = {
-  /* Normaliza [{sku,cantidad}] quedándose solo con SKUs que existen y
-     cantidades sanas. Es la única puerta por la que el carrito recibe datos
-     del servidor. */
-  itemsValidos(items) {
-    if (!Array.isArray(items)) return [];
-    const out = [];
-    items.slice(0, 20).forEach(it => {
-      const p = porSku(it && it.sku);
-      const n = parseInt(it && it.cantidad, 10);
-      if (p && Number.isInteger(n) && n > 0) out.push({ sku: p.sku, cantidad: Math.min(n, 99) });
-    });
-    return out;
+  operaciones(a) {
+    if (a.tipo === 'carrito_set') return [{ tipo: 'reemplazar', items: a.items }];
+    if (a.tipo === 'carrito_add') return [{ tipo: 'agregar', sku: a.sku, cantidad: a.cantidad }];
+    if (a.tipo !== 'actualizar_carrito') return [];
+    const modo = a.modo || a.accion || 'reemplazar';
+    if (modo === 'reemplazar') return [{ tipo: 'reemplazar', items: a.items }];
+    if (!Array.isArray(a.items) || !['sumar', 'restar'].includes(modo)) return [null];
+    const tipo = modo === 'sumar' ? 'agregar' : 'restar';
+    return a.items.map(i => ({ ...i, tipo }));
   },
 
   mapa: {
-    /* ── Carrito ───────────────────────────────────────────────────────────
-       Un solo verbo con tres modos, que es como lo razona el backend:
-       `reemplazar` deja el carrito exactamente así, `sumar` acumula y
-       `restar` descuenta. Sin modo se reemplaza, que es el caso de una
-       cotización nueva. */
-    actualizar_carrito(a) {
-      const items = AccionesAsesor.itemsValidos(a.items);
-      const modo = a.modo || a.accion || 'reemplazar';
-      if (modo === 'sumar') items.forEach(i => Carrito.agregar(i.sku, i.cantidad));
-      else if (modo === 'restar') {
-        items.forEach(i => {
-          const hay = Carrito.items.get(i.sku) || 0;
-          if (hay > i.cantidad) Carrito.fijar(i.sku, hay - i.cantidad);
-          else Carrito.quitar(i.sku);
-        });
-      } else Carrito.reemplazar(items);   // incluye la lista vacía = vaciar
-    },
-
     /* ── Navegación ───────────────────────────────────────────────────────
        Solo rutas del propio router. Sin esta comprobación, un `ruta` con una
        URL externa convertiría al asesor en un redirector abierto. */
     navegar(a) {
       const r = String(a.ruta || a.vista || '');
       if (!RUTAS[r]) return;
+      if (r === '/catalogo') {
+        const grid = $('#grid');
+        if (grid) grid.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        else location.assign('/catalogo/');
+        return;
+      }
+      /* Fuera de la SPA no hay router de hash: se va a la URL limpia. */
+      if (PAGINA !== 'spa') { location.assign(URL_LIMPIA[r] || '/'); return; }
       location.hash = '#' + r;
     },
 
@@ -1631,27 +1737,18 @@ const AccionesAsesor = {
        carrito está vacío, así que no puede cobrar la nada. */
     generar_pago_inmediato() { irAPagar(null); },
 
-    /* ── Compatibilidad ───────────────────────────────────────────────────
-       Los tres nombres de la versión anterior. El backend desplegado todavía
-       manda `carrito_set` con cada cotización, así que quitarlos rompería el
-       carrito el día del despliegue: se quedan hasta que el servidor hable
-       solo el vocabulario nuevo. */
-    carrito_set(a) { Carrito.reemplazar(AccionesAsesor.itemsValidos(a.items)); },
-    carrito_add(a) {
-      const [i] = AccionesAsesor.itemsValidos([{ sku: a.sku, cantidad: a.cantidad }]);
-      if (i) Carrito.agregar(i.sku, i.cantidad);
-    },
     abrir_carrito() { abrirDrawer(true); }
   },
 
-  ejecutar(acciones) {
-    if (!Array.isArray(acciones)) return;
-    acciones.forEach(a => {
-      const fn = a && this.mapa[a.tipo];
-      if (!fn) return;   // los tipos de botón y los desconocidos no son de aquí
-      try { fn(a); }
-      catch (e) { console.warn('[asesor] acción "' + a.tipo + '" falló:', e.message); }
-    });
+  async ejecutar(acciones, revision) {
+    const lista = Array.isArray(acciones) ? acciones.filter(a => a && typeof a.tipo === 'string') : [];
+    const ops = lista.flatMap(a => this.operaciones(a));
+    const resultado = ops.length ? await Carrito.aplicar(ops, revision) : null;
+    if (resultado && !resultado.ok) return resultado;
+    for (const a of lista) {
+      if (Object.hasOwn(this.mapa, a.tipo)) this.mapa[a.tipo](a);
+    }
+    return resultado;
   }
 };
 
@@ -1746,7 +1843,14 @@ const Asesor = {
        el visitante haya tocado el campo levanta el teclado encima de un panel
        que todavía se está abriendo: se ve el salto, y además tapa el saludo
        antes de que le dé tiempo a leerlo. */
-    if (!Viewport.esHoja()) setTimeout(() => $('#asesor-in').focus(), 320);
+    if (!Viewport.esHoja()) {
+      const foco = document.activeElement;
+      setTimeout(() => {
+        if (this.abierto && document.activeElement === foco && !this.log.querySelector('.chat-datos:not(.listo)')) {
+          $('#asesor-in').focus();
+        }
+      }, 320);
+    }
   },
 
   /* El backend duerme en el plan gratuito de Render y tarda ~50 s en levantar.
@@ -1849,12 +1953,13 @@ const Asesor = {
         <button type="button">Agregar</button>
       </div>`;
     }).join('');
-    c.addEventListener('click', e => {
+    c.addEventListener('click', async e => {
       const b = e.target.closest('button'); if (!b) return;
       const sku = b.closest('.chat-prod').dataset.sku;
-      Carrito.agregar(sku, 1);
-      b.textContent = 'Agregado';
       b.disabled = true;
+      const r = await Carrito.agregar(sku, 1);
+      if (r.ok) b.textContent = 'Agregado';
+      else { avisoMutacion(sku, r); b.disabled = false; }
       this.trasCarrito();
     });
     this.log.appendChild(c); this.fin();
@@ -1890,11 +1995,17 @@ const Asesor = {
           esc(a.rotulo || 'Confirmar y pagar')}</button>`;
       if (a.tipo === 'carrito')
         return `<button class="chat-act sec" data-acc="carrito">Ver mi carrito</button>`;
-      if (a.tipo === 'ir')
-        return `<a class="chat-act sec" href="#${esc(a.ruta)}">${esc(a.texto || 'Abrir')}</a>`;
+      if (a.tipo === 'ir') {
+        /* En la SPA las divisiones son vistas de hash; fuera de ella, y para
+           la tienda siempre, el destino es la URL limpia. Solo rutas propias. */
+        const r = String(a.ruta || '');
+        if (!RUTAS[r]) return '';
+        const destino = (PAGINA !== 'spa' || r === '/catalogo') ? URL_LIMPIA[r] : '#' + r;
+        return `<a class="chat-act sec" href="${esc(destino)}">${esc(a.texto || 'Abrir')}</a>`;
+      }
       return '';
     }).join('');
-    c.addEventListener('click', e => {
+    c.addEventListener('click', async e => {
       const b = e.target.closest('[data-acc]'); if (!b) return;
       const t = b.dataset.acc;
       if (t === 'pago') irAPagar(b);
@@ -1904,15 +2015,15 @@ const Asesor = {
            una reserva más del visitante por el simple hecho de haber leído
            el total corregido. */
         const listo = (lista.find(x => x.tipo === 'pago_listo') || {}).pago;
-        if (!listo || !esLinkDeMercadoPago(listo.url)) return;
-        if (!carritoCoincideConPago(listo.items)) {
-          b.disabled = true;
+        if (!listo || b.disabled || !esLinkDeMercadoPago(listo.url)) return;
+        b.disabled = true;
+        if (!await checkoutVigente(listo.snapshot, listo.comprador)) {
           this.decir('Tu carrito cambió. Este enlace de pago ya no corresponde al pedido actual.');
           this.trasCarrito();
           return;
         }
-        b.disabled = true;
-        guardarAntesDeSaltar({ folio: listo.folio, total: listo.total, items: Carrito.lista() });
+        guardarAntesDeSaltar({ folio: listo.folio, total: listo.total,
+          items: listo.snapshotCompra.items, snapshot: listo.snapshotCompra, id: listo.id });
         location.href = listo.url;
       }
       else if (t === 'wa') {
@@ -2039,7 +2150,10 @@ const Asesor = {
     this.fin();
     if (!Viewport.esHoja()) {
       const primero = f.querySelector('input');
-      if (primero) setTimeout(() => primero.focus(), 120);
+      const foco = document.activeElement;
+      if (primero) setTimeout(() => {
+        if (this.abierto && f.isConnected && !primero.disabled && document.activeElement === foco) primero.focus();
+      }, 120);
     }
   },
 
@@ -2087,9 +2201,9 @@ const Asesor = {
     let avisoServidor = '';
     // Se captura antes del primer await: pedirAlServidor serializa el mismo
     // carrito sin que una edición manual pueda intercalarse entre ambos.
-    const carritoSolicitado = snapshotCarrito(Carrito.lista());
+    const carritoSolicitado = Carrito.capturar();
     if (!this.modoLocal) {
-      try { data = await this.pedirAlServidor(); }
+      try { data = await this.pedirAlServidor(carritoSolicitado.items); }
       catch (e) {
         if (e.pasajero) {
           /* Cuota agotada o proveedor saturado: este mensaje lo contesta el
@@ -2112,12 +2226,19 @@ const Asesor = {
         }
       }
     }
-    if (!carritoCoincideConSnapshot(carritoSolicitado)) {
-      // Descartar TODO el payload derivado antes de texto, mutaciones,
-      // cotización o botones. Tampoco repetir la intención en fallback local.
-      data = { reply: 'Tu carrito cambió mientras respondía; no apliqué ese cambio.', acciones: [] };
+    if (!vigenteCarrito(carritoSolicitado)) {
+      data = respuestaCarritoObsoleto();
       avisoServidor = '';
-    } else if (!data) data = await this.responderLocal(texto);
+    } else if (!data) {
+      data = await this.responderLocal(texto, carritoSolicitado.revision);
+    } else {
+      const r = await AccionesAsesor.ejecutar(data.acciones, carritoSolicitado.revision);
+      if (r?.motivo === 'revision') data = respuestaCarritoObsoleto();
+      else if (r && !r.ok) {
+        data = { reply: 'No pude aplicar el cambio completo al carrito. ' + desglosePedido(),
+          acciones: [{ tipo: 'carrito' }] };
+      }
+    }
     /* Si el servidor explicó por qué no pudo, se dice UNA vez y arriba del
        todo: el visitante merece saber que está hablando con el suplente. */
     if (avisoServidor) data = { ...data, reply: avisoServidor + '\n\n' + data.reply };
@@ -2131,9 +2252,6 @@ const Asesor = {
     /* `recordar` recorta por turnos Y por caracteres, y deja el hilo escrito.
        Antes solo se recortaba por turnos y no se escribía en ningún sitio. */
     this.recordar();
-
-    /* El servidor no toca el carrito: propone, y el cliente aplica. */
-    AccionesAsesor.ejecutar(data.acciones);
 
     this.tarjetas(data.products);
     this.cotizacion(data.cotizacion);
@@ -2154,7 +2272,7 @@ const Asesor = {
     }
   },
 
-  async pedirAlServidor() {
+  async pedirAlServidor(items) {
     const ctrl = new AbortController();
     const reloj = setTimeout(() => ctrl.abort(), CFG.timeoutMs);
     try {
@@ -2163,7 +2281,7 @@ const Asesor = {
         /* Solo el hilo del modelo, que ya se saneó al escribirse: nada de
            aquí depende de los datos que el comprador tenga en este momento.
            Los datos de entrega viajan solo a /api/pago. */
-        body: JSON.stringify({ messages: this.hiloRecortado(), carrito: Carrito.lista() }),
+        body: JSON.stringify({ messages: this.hiloRecortado(), carrito: items }),
         signal: ctrl.signal
       });
       const j = await r.json();
@@ -2189,7 +2307,7 @@ const Asesor = {
   /* ── Modo local ────────────────────────────────────────────────────────
      Sin backend el Asesor no se disculpa: busca en el catálogo, entiende
      cantidades y cierra por WhatsApp. Es peor que el modelo, pero vende. */
-  async responderLocal(texto) {
+  async responderLocal(texto, revision) {
     const q = normaliza(texto);
 
     const puntuar = frag => PRODUCTOS.map(p => {
@@ -2203,13 +2321,15 @@ const Asesor = {
 
     /* Cantidad: "2 de endo", "dame tres kits". */
     const PALABRA = { un:1, una:1, dos:2, tres:3, cuatro:4, cinco:5, seis:6, siete:7, ocho:8, nueve:9, diez:10 };
-    const cantidadDe = frag => {
-      const mNum = frag.match(/\b(\d{1,2})\b/);
-      if (mNum) return Math.max(1, Math.min(99, parseInt(mNum[1], 10)));
-      for (const w in PALABRA) if (new RegExp('\\b' + w + '\\b').test(frag)) return PALABRA[w];
-      return 1;
+    const cantidadDe = bruto => {
+      const num = bruto.match(/(?:^|\s)([+-]?\d+(?:[.,]\d+)?(?:e[+-]?\d+)?|NaN|Infinity)(?=\s|$)/i);
+      if (num) return { n: /^\d+$/.test(num[1]) ? cantidadValida(num[1]) : null, explicita: true };
+      const frag = normaliza(bruto);
+      for (const [w, n] of Object.entries(PALABRA)) {
+        if (frag.split(/\s+/).includes(w)) return { n, explicita: true };
+      }
+      return { n: 1, explicita: false };
     };
-    const cantidad = cantidadDe(q);
 
     /* "2 de endo y uno de nissin" son DOS líneas, no una.
 
@@ -2232,7 +2352,7 @@ const Asesor = {
     let verboVigente = null;
 
     String(texto)
-      .split(/\s*[,;]\s*|\s+(?:y|mas|más|además|ademas|tambien|también)\s+|\s*\+\s*/i)
+      .split(/\s*(?:;|(?<!\d),|,(?!\d))\s*|\s+(?:y|mas|más|además|ademas|tambien|también)\s+|\s+\+\s+/i)
       .map(f => f.trim()).filter(Boolean)
       .forEach(bruto => {
         const frag = normaliza(bruto);
@@ -2240,7 +2360,7 @@ const Asesor = {
         else if (VERBO_PON.test(frag)) verboVigente = 'agregar';
         const hit = puntuar(frag)[0];
         if (hit && !pedido.has(hit.p.sku)) {
-          pedido.set(hit.p.sku, { n: cantidadDe(frag), verbo: verboVigente || 'agregar' });
+          pedido.set(hit.p.sku, { ...cantidadDe(bruto), verbo: verboVigente || 'agregar' });
         }
       });
 
@@ -2377,14 +2497,15 @@ const Asesor = {
     if (hayCarrito && !pedido.size && !quiereVaciar && !quiereQuitar &&
         (preguntaPedido || quiereCerrar || cpNuevo)) {
 
+      let envio = null;
       if (cpNuevo) {
         Comprador.fijar('cp', cpNuevo);
         /* El costo y la fecha los da el servidor de envíos, que sí responde
            aunque Gemini no: son dos servicios distintos del mismo backend. */
-        await cotizarEnvio(cpNuevo);
+        envio = await cotizarEnvio(cpNuevo);
       }
 
-      const cabecera = cpNuevo
+      const cabecera = envio
         ? 'Cotizado a **CP ' + cpNuevo + '**. Tu pedido queda así:\n\n'
         : 'Tu pedido, punto por punto:\n\n';
 
@@ -2404,75 +2525,39 @@ const Asesor = {
         return { reply: 'Tu carrito ya está vacío. ¿Te armo un pedido? Dime qué ' +
           'práctica necesitas —endodoncia, pulpotomía, kit completo o tipo Nissin—.' };
       }
-      Carrito.vaciar();
+      const r = await Carrito.aplicar([{ tipo: 'reemplazar', items: [] }], revision);
+      if (!r.ok) return respuestaCarritoObsoleto();
       return { reply:
         'Listo, vacié tu carrito.\n\n¿Qué quieres poner en su lugar?',
         acciones:[{ tipo:'carrito' }] };
     }
 
-    /* ── Quitar productos concretos ─────────────────────────────────────── */
-    if (quiereQuitar && pedido.size) {
-      const quitados = [];
-      [...pedido].forEach(([sku, { n, verbo }]) => {
-        if (verbo !== 'quitar') return;
-        const hay = Carrito.items.get(sku) || 0;
-        if (!hay) return;
-        const p = porSku(sku);
-        /* Sin cantidad explícita, o pidiendo más de lo que hay, se va la
-           línea entera: "quita los endo" no significa "quita uno". */
-        const explicita = /\b\d+\b/.test(normaliza(texto));
-        if (!explicita || n >= hay) { Carrito.quitar(sku); quitados.push('**' + p.nombre + '**'); }
-        else { Carrito.fijar(sku, hay - n); quitados.push('**' + n + ' × ' + p.nombre + '**'); }
-      });
-
-      /* En la misma frase puede venir un alta: "quita los endo y pon el pulpo". */
-      const puestos = [];
-      [...pedido].forEach(([sku, { n, verbo }]) => {
-        if (verbo !== 'agregar') return;
-        Carrito.agregar(sku, n);
-        puestos.push('**' + n + ' × ' + porSku(sku).nombre + '**');
-      });
-
-      if (!quitados.length && !puestos.length) {
-        return { reply: 'Eso no lo traías en el carrito. Ahora mismo tienes ' +
-          resumenCarrito() + '.\n\n¿Qué quieres que quite?',
-          acciones:[{ tipo:'carrito' }] };
+    if (pedido.size && (quiereQuitar || quiereComprar || pedido.size > 1)) {
+      const ops = [...pedido].map(([sku, { n, verbo, explicita }]) => ({
+        sku, cantidad: n, tipo: verbo === 'quitar' ? (explicita ? 'restar' : 'quitar') : 'agregar'
+      }));
+      const r = await Carrito.aplicar(ops, revision);
+      if (r.motivo === 'revision') return respuestaCarritoObsoleto();
+      if (r.motivo === 'cantidad_o_sku') {
+        return { reply: 'El carrito sigue igual. Indica cantidades enteras entre 1 y ' + TOPE_POR_LINEA + '.' };
       }
-
-      const t = Carrito.totales();
-      let msg = '';
-      if (quitados.length) msg += 'Quité ' + unir(quitados) + ' de tu carrito. ';
-      if (puestos.length) msg += (quitados.length ? 'Y agregué ' : 'Agregué ') + unir(puestos) + '. ';
-      msg += Carrito.piezas()
-        ? '\n\nTe queda ' + resumenCarrito() + ', **' + mxn(t.total) + '**' +
-          (t.gratis ? ' con envío gratis.' : ', más ' + mxn(t.envio) + ' de envío.') +
-          '\n\n¿Cierro el pedido?'
-        : '\n\nCon eso tu carrito queda vacío. ¿Te armo otro pedido?';
-      return { reply: msg,
-        acciones: Carrito.piezas()
-          ? [{ tipo:'pago' }, { tipo:'whatsapp' }, { tipo:'carrito' }]
-          : [{ tipo:'carrito' }] };
-    }
-
-    if (encontrados.length && (quiereComprar || pedido.size > 1)) {
-      const lineas = pedido.size
-        ? [...pedido].map(([sku, { n }]) => ({ p: porSku(sku), n }))
-        : [{ p: encontrados[0].p, n: cantidad }];
-      lineas.forEach(l => Carrito.agregar(l.p.sku, l.n));
-
-      /* «2 kits de endo y envío a 03330» es UNA frase con dos peticiones. El
-         código postal se atiende aquí mismo: hacerle repetirlo en el turno
-         siguiente es exactamente el trato que se le da a un formulario. */
-      if (cpNuevo) { Comprador.fijar('cp', cpNuevo); await cotizarEnvio(cpNuevo); }
-
-      const detalle = unir(lineas.map(l => '**' + l.n + ' × ' + l.p.nombre + '**'));
-      const t = Carrito.totales();
-      return { reply:
-        'Listo, agregué ' + detalle + ' a tu carrito.\n\n' + desglosePedido() +
-        (t.gratis || Envio.vigente() ? '' :
-          '\n\nTe faltan ' + mxn(t.falta) + ' para que el envío salga gratis.') +
-        '\n\n¿Cierro el pedido?',
-        acciones:[{ tipo:'pago' }, { tipo:'whatsapp' }, { tipo:'carrito' }] };
+      const cambios = r.detalles.filter(d => d.aplicada > 0);
+      const mensajes = cambios.map(d => (d.tipo === 'agregar' ? 'Agregué ' : 'Quité ') +
+        '**' + d.aplicada + ' × ' + porSku(d.sku).nombre + '**.');
+      if (r.motivo === 'tope') {
+        mensajes.push(cambios.length ? 'Apliqué el tope por línea.' : 'No agregué unidades. Ya alcanzaste el tope por línea.');
+      }
+      if (!mensajes.length) mensajes.push('Esa línea no estaba en tu carrito.');
+      if (cpNuevo) {
+        Comprador.fijar('cp', cpNuevo);
+        await cotizarEnvio(cpNuevo);
+      }
+      if (Carrito.capturar().revision !== r.despues.revision) {
+        mensajes.push('El carrito volvió a cambiar. Revisa el estado actual.');
+      }
+      const desglose = desglosePedido();
+      return { reply: mensajes.join(' ') + (desglose ? '\n\n' + desglose : ''),
+        acciones: desglose ? [{ tipo:'pago' }, { tipo:'whatsapp' }, { tipo:'carrito' }] : [{ tipo:'carrito' }] };
     }
 
     if (encontrados.length) {
@@ -2498,9 +2583,28 @@ const Asesor = {
 };
 
 /* ── Toast ───────────────────────────────────────────────────────────────── */
+function respuestaCarritoObsoleto() {
+  return { reply: 'Tu carrito cambió mientras respondía; no apliqué ese cambio.', acciones: [] };
+}
+
 let relojToast;
+/* Lo que el tope de protección dejó fuera se dice, no se esconde. */
+function avisoMutacion(sku, r) {
+  if (r.motivo === 'carrito_por_revisar') {
+    toast('Abre el carrito para revisar lo que quedó guardado.');
+    return;
+  }
+  const d = r.detalles.find(it => it.sku === sku);
+  if (!d || r.motivo !== 'tope') {
+    toast('Indica una cantidad entera válida para actualizar el carrito.');
+    return;
+  }
+  toast('Se agregaron ' + d.aplicada + ' piezas. Quedaron ' + d.total +
+    ' en la línea, con un tope de ' + TOPE_POR_LINEA + '.');
+}
+
 function toast(m) {
-  $('#toast-msg').textContent = m;
+  $('#toast-msg').textContent = m + (nucleoCarrito.persistente ? '' : ' Este carrito no se conservará al cerrar o recargar.');
   $('#toast').classList.add('on');
   clearTimeout(relojToast);
   relojToast = setTimeout(() => $('#toast').classList.remove('on'), 7000);
@@ -2522,6 +2626,7 @@ $('#asesor-btn').addEventListener('click', () => Asesor.abierto ? Asesor.cerrar(
 $('#asesor-x').addEventListener('click', () => Asesor.cerrar());
 
 addEventListener('keydown', e => {
+  if (e.key === 'Tab' && $('#drawer').classList.contains('on')) contenerTabDrawer(e);
   if (e.key !== 'Escape') return;
   if ($('#drawer').classList.contains('on')) abrirDrawer(false);
   else if (Asesor.abierto) Asesor.cerrar();
@@ -2529,7 +2634,7 @@ addEventListener('keydown', e => {
 });
 
 /* Catálogo: cantidad y agregar */
-$('#grid').addEventListener('click', e => {
+$('#grid')?.addEventListener('click', async e => {
   const card = e.target.closest('.card'); if (!card) return;
   const input = card.querySelector('.qty input');
   const paso = e.target.closest('[data-d]');
@@ -2538,21 +2643,35 @@ $('#grid').addEventListener('click', e => {
     return;
   }
   if (e.target.closest('.add')) {
-    Carrito.agregar(card.dataset.sku, +input.value || 1);
+    /* El paso del selector (1–99) es un límite por OPERACIÓN; el de la línea
+       es TOPE_POR_LINEA. Se informa lo que de verdad entró. */
+    const pedida = cantidadValida(input.value);
+    if (pedida === null || pedida > 99) { toast('Elige de 1 a 99 piezas enteras por operación.'); return; }
+    const r = await Carrito.agregar(card.dataset.sku, pedida);
     const p = porSku(card.dataset.sku);
-    toast('Agregué ' + (+input.value || 1) + ' × ' + p.nombre + ' a tu carrito.');
+    if (r.ok) toast('Agregué ' + pedida + ' × ' + p.nombre + ' a tu carrito.');
+    else avisoMutacion(card.dataset.sku, r);
     input.value = 1;
   }
 });
 
 /* Carrito: cantidades, quitar, pagar, WhatsApp */
-$('#drawer').addEventListener('click', e => {
+$('#drawer').addEventListener('click', async e => {
+  if (e.target.closest('[data-reiniciar-carrito]')) {
+    if (await nucleoCarrito.reiniciar()) { Carrito.cambio(); toast('Empezaste un carrito nuevo.'); }
+    else { Carrito.refrescar(); toast('El carrito necesita revisión.'); }
+    return;
+  }
   const fila = e.target.closest('.ci');
   if (fila) {
     const sku = fila.dataset.sku;
     if (e.target.closest('[data-quitar]')) { Carrito.quitar(sku); return; }
     const paso = e.target.closest('[data-d]');
-    if (paso) { Carrito.fijar(sku, (Carrito.items.get(sku) || 0) + (+paso.dataset.d)); return; }
+    if (paso) {
+      const r = await Carrito.aplicar([{ tipo: paso.dataset.d === '1' ? 'agregar' : 'restar', sku, cantidad: 1 }]);
+      if (!r.ok) avisoMutacion(sku, r);
+      return;
+    }
   }
   if (e.target.closest('#ir-pagar')) { irAPagar(e.target.closest('#ir-pagar')); return; }
   const wa = e.target.closest('#ir-wa');
@@ -2610,22 +2729,20 @@ addEventListener('scroll', () => {
    directo a #/dental, muestreamos el molar y no la valquiria. Nadie debería
    esperar por una pieza que no va a ver.
    ═══════════════════════════════════════════════════════════════════════════ */
-const preFill = $('#pre-fill'), preTxt = $('#pre-txt'), preMark = $('#pre-mark');
-const FASES = [[0,'Calibrando plataforma'],[0.18,'Muestreando geometría'],
-               [0.62,'Proyectando superficie'],[0.9,'Iniciando impresión']];
-
-function arrancar() {
+let appMontada = false;
+async function arrancar() {
+  if (appMontada) return;
+  appMontada = true;
   /* Antes de leer al comprador: el cajón viejo de localStorage se vacía y
      nunca se consulta (ver entrega-privada.js). */
   try { purgarCompradorAntiguo(localStorage); } catch { /* almacenamiento bloqueado */ }
   $('#anio').textContent = new Date().getFullYear();
-  Carrito.cargar();
+  await Carrito.cargar();
   Comprador.cargar();
-  Envio.cargar();
-  $('#cart-n').textContent = Carrito.piezas();
+  Memoria.borrar('vq_envio_v1', true);
   Viewport.iniciar();
-  pintarDrawer();
-  lineasHero = $$('#v-hub [data-at]');
+  Carrito.refrescar();
+  document.documentElement.dataset.comercioListo = '1';
 
   /* El hilo del Asesor se repinta ANTES de navegar: si el visitante viene de
      pagar, lo primero que tiene que ver al abrir el panel es su propia
@@ -2646,10 +2763,9 @@ function arrancar() {
      ni a quién preguntarle. */
   const pagoPendiente = Memoria.leer(PAGO_EN_CURSO);
   if (pagoPendiente && rutaActual() !== '/gracias' && Carrito.piezas() > 0) {
-    Memoria.borrar(PAGO_EN_CURSO);
     Asesor.saludado = true;
-    const volviste = desglose => 'Volviste sin terminar el pago. **Aquí sigue tu pedido:**\n\n' +
-      desglose + '\n\n¿Reintento el link o lo cerramos por WhatsApp?';
+    const volviste = desglose => 'Volviste del checkout. **Tu carrito sigue aquí:**\n\n' + desglose +
+      '\n\nPuedes retomar el mismo intento o consultar el estado por WhatsApp.';
     Asesor.decir(volviste(desglosePedido()), volviste(desglosePedido({ sinCp: true })));
     Asesor.acciones([{ tipo:'pago' }, { tipo:'whatsapp' }, { tipo:'carrito' }]);
     Asesor.abrir();
@@ -2662,50 +2778,41 @@ function arrancar() {
      hash, y ahí ya no hay nada que reconozca— y la aplicación abre lo que se
      le pide. `?asesor=1` abre el Asesor, que es la tienda. */
   const entrada = parametrosVisita();
-  const irA = '/' + (entrada.get('ir') || '');
-  // En refresh/back/forward el hash válido es más reciente que el punto de
-  // entrada `ir`; éste sólo inicializa una visita sin ruta interactiva.
-  if (!RUTAS[hashPartido().ruta] && irA !== '/' && RUTAS[irA]) location.hash = '#' + irA;
-  if (entrada.get('asesor')) Asesor.abrir();
 
-  const R = RUTAS[rutaActual()];
-  const primera = R.fig || 'valquiria';
-
-  const listo = function () {
-    preFill.style.width = '100%';
-    VQ.escena.init();
-    navegar(true);
-
+  /* Páginas multipágina (hoy /catalogo/): mismo carrito, mismo checkout y
+     mismo Asesor, sin router de hash, sin preloader y sin escena 3D. */
+  if (PAGINA !== 'spa') {
+    pintarCatalogo();
+    if (entrada.get('asesor') === '1') Asesor.abrir();
     setTimeout(() => {
-      $('#pre').classList.add('gone');
-      /* El resto de las piezas se muestrean en segundo plano, en el orden en
-         que es más probable que se visiten. */
-      VQ.escena.precargar(['valquiria','diente','cyborg','engrane','lampara','empaque']
-        .filter(id => R.fig && id === primera ? false : true));
-    }, 420);
-
-    /* Si nadie ha hablado con el Asesor, a los 25 s se enciende el punto.
-       Una sola vez: insistir es de vendedor, no de conserje. */
-    setTimeout(() => {
-      if (!Asesor.abierto && !Asesor.saludado) $('#asesor-punto').classList.add('on');
+      if (!Asesor.abierto && !Asesor.saludado) $('#asesor-punto')?.classList.add('on');
     }, 25000);
-  };
+    return;
+  }
 
-  /* Una ruta sin figura (catálogo, legal, contacto) no debe hacer esperar al
-     visitante por una pieza que no va a ver: entra ya, y las figuras se
-     muestrean en segundo plano para cuando navegue al resto del sitio. */
-  if (!R.fig) { listo(); return; }
+  arrancarPortada(entrada);
+}
 
-  VQ.escena.primeraFigura(primera, function (p) {
-    preFill.style.width = (p * 94) + '%';
-    preMark.style.setProperty('--reveal', (100 - p * 100).toFixed(1) + '%');
-    const f = FASES.filter(x => p >= x[0]).pop();
-    if (f) preTxt.textContent = f[1];
-  }, listo);
+function arrancarPortada(entrada) {
+  montarRielPortada();
+  const irA = '/' + (entrada.get('ir') || '');
+  if (!RUTAS[hashPartido().ruta] && irA !== '/' && RUTAS[irA]) location.hash = '#' + irA;
+  if (entrada.get('asesor') === '1') Asesor.abrir();
+
+  $('#pre').classList.add('gone');
+  // Los botones de portada también quedan visibles con una escena pendiente.
+  for (const elemento of lineasHero) if (elemento.classList.contains('acts')) elemento.classList.add('built');
+  navegar(true);
+  // La tipografía conserva la revelación por capas cuando la pieza responde.
+  // Con recursos lentos o ausentes, el texto sigue siendo legible.
+  setTimeout(() => { for (const elemento of lineasHero) elemento.classList.add('built'); }, 3200);
+  setTimeout(() => {
+    if (!Asesor.abierto && !Asesor.saludado) $('#asesor-punto').classList.add('on');
+  }, 25000);
 }
 
 /* Los módulos son diferidos: cuando este se evalúa el DOM ya está parseado y
    la rama de 'loading' no llega a darse. Se deja por si alguien vuelve a
    cargar el archivo como script clásico. */
-if (document.readyState === 'loading') addEventListener('DOMContentLoaded', arrancar);
+if (document.readyState === 'loading') addEventListener('DOMContentLoaded', arrancar, { once: true });
 else arrancar();

@@ -61,7 +61,7 @@ const consultarDivisionDeclaration = {
         description:
           "Uno de: 'empresa' (visión general del holding), 'dental' (material " +
           "pedagógico, la única división que vende en línea), '3d' (manufactura " +
-          "aditiva), 'pack' (empaque termoformado), 'lux' (iluminación), 'ia' " +
+          "aditiva), 'pack' (empaque termoformado), 'lux' (Valquiria Llum, antes Lux: iluminación), 'ia' " +
           "(consultoría y automatización con inteligencia artificial), " +
           "'procesos' (conocimiento técnico: FDM vs resina, materiales, capas, " +
           "soportes, post-procesado)."
@@ -75,7 +75,7 @@ const registrarInteresDeclaration = {
   name: "registrar_interes",
   description:
     "Registra el interés de un prospecto en una división que todavía NO vende " +
-    "en línea (3D, Pack, Lux, IA) o en una compra de mayoreo. Llámala SOLO " +
+    "en línea (3D, Pack, Llum, IA) o en una compra de mayoreo. Llámala SOLO " +
     "después de haber entendido el proyecto: primero haz 2-3 preguntas de " +
     "calificación, luego registra. El resumen que escribas es lo que leerá el " +
     "especialista antes de llamar al prospecto, así que escríbelo con detalle " +
@@ -89,7 +89,7 @@ const registrarInteresDeclaration = {
       division: {
         type: "string",
         description:
-          "División a la que corresponde el interés: '3d', 'pack', 'lux', " +
+          "División a la que corresponde el interés: '3d', 'pack', 'lux' (Valquiria Llum), " +
           "'ia', o 'dental' si se trata específicamente de mayoreo o " +
           "distribución."
       },

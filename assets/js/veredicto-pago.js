@@ -55,10 +55,10 @@ export const ESPERAS_SONDEO = [0, 1200, 2000, 3500, 5000, 6000];
    honesto y con salida, no una pantalla que gira para siempre. */
 export const LIMITE_SONDEO_MS = 20000;
 
-/* La forma exacta que genera el servidor: VQ- + base36 del reloj + 6 hex. No
+/* La forma exacta que genera el servidor: VQ- + base36 del reloj + 6 (legacy) o 12 (SQL) hex. No
    demuestra nada —por eso se pregunta—, pero evita mandar basura al endpoint
    y evita pintar como «folio» un texto que escribió un desconocido. */
-const FORMA_FOLIO = /^VQ-[A-Z0-9]{6,20}-[A-F0-9]{6}$/;
+const FORMA_FOLIO = /^VQ-[A-Z0-9]{6,20}-(?:[A-F0-9]{6}|[A-F0-9]{12})$/;
 
 export function folioDeLaUrl(valor) {
   const v = String(valor == null ? '' : valor).trim();
@@ -127,9 +127,9 @@ export async function verificarPago(folio, opciones = {}) {
       if (r.status !== 200) continue;
 
       const d = r.body;
-      if (!d || !d.ok) continue;
+      if (!d || !d.ok || (d.folio !== undefined && d.folio !== folio)) continue;
 
-      const estado = ESTADO_SERVIDOR[d.estado] || 'pendiente';
+      const estado = Object.hasOwn(ESTADO_SERVIDOR, d.estado) ? ESTADO_SERVIDOR[d.estado] : 'pendiente';
       if (estado !== 'pendiente') return { estado, pedido: d };
       ultimo = { estado: 'pendiente', pedido: d };
     } catch {
@@ -159,7 +159,7 @@ export async function verificarPago(folio, opciones = {}) {
 export async function decidirVeredicto(o = {}) {
   const enCurso = o.enCurso || null;
   const folio = folioDeLaUrl(o.params && o.params.get('external_reference')) ||
-                (enCurso && enCurso.folio) || '';
+                folioDeLaUrl(enCurso?.folio);
 
   if (!folio && !enCurso) {
     return { hablar: false, estado: 'sin-verificar', folio: '', vaciarCarrito: false };

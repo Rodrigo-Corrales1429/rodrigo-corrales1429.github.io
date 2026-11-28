@@ -42,7 +42,7 @@ const test = base.extend({
           const total = quote._raw.total_centavos + 1;
           return route.fulfill({ status: 200, headers: cors, body: JSON.stringify({
             url: "https://www.mercadopago.com.mx/checkout/v1/redirect?pref_id=e2e-never-paid",
-            folio: "E2E-0001", total: centavosAPesos(total),
+            folio: "VQ-E2ECHECK-AABBCC", total: centavosAPesos(total),
             desglose: { total_centavos: total,
               envio_centavos: quote._raw.envio_centavos + 1,
               envio: { cp: "42000", gratis: false,
@@ -51,7 +51,7 @@ const test = base.extend({
         }
         // No llega a la ruta real: no reserva inventario ni crea preferencias.
         return route.fulfill({ status: 503, headers: cors,
-          body: JSON.stringify({ error: "Pago simulado: no se crea ningún pago." }) });
+          body: JSON.stringify({ error: "Pago simulado: no se crea ningún pago.", estado_intento: "sin_operacion" }) });
       }
       if (url.pathname === "/api/pulso") {
         return route.fulfill({ status: 200, headers: cors, body: '{"ok":true}' });
@@ -61,9 +61,7 @@ const test = base.extend({
         return route.abort("blockedbyclient");
       }
       const before = harness.providerCalls.length;
-      const response = await route.fetch({
-        url: `${harness.backendUrl}${url.pathname}${url.search}`, timeout: 10_000
-      });
+      const response = await harness.fetchBackend(route, url);
       if (url.pathname === "/api/chat") {
         const record = { request: request.postDataJSON(), status: response.status(),
           response: await response.json(), provider: harness.providerCalls.slice(before) };
@@ -71,11 +69,12 @@ const test = base.extend({
         // Barrera observacional: backend ya verificó; navegador aún espera.
         if (world.hold) await world.hold;
       }
-      await route.fulfill({ response });
+      await route.fulfill({ response, headers: { ...response.headers(), ...cors } });
     });
     try {
-      await page.goto(`${harness.siteUrl}/?ir=catalogo`);
-      await expect(page.locator("#pre"), "DOM: aplicación real lista").toHaveClass(/gone/);
+      // Web 2.0 · Fase 1: la tienda canónica es /catalogo/ y vende sin la SPA.
+      await page.goto(`${harness.siteUrl}/catalogo/`);
+      await listo(page);
       await use(world);
       expect(world.errors, "DOM: sin errores JavaScript").toEqual([]);
       expect(world.unexpected, "Red: ningún endpoint externo no autorizado").toEqual([]);
@@ -89,6 +88,16 @@ const test = base.extend({
     }
   }
 });
+
+/* La aplicación comercial está lista: en la SPA cuando se va el preloader; en
+   /catalogo/ cuando la rejilla queda hidratada (no hay preloader ni escena). */
+async function listo(page, timeout = 20_000) {
+  if (await page.locator("#pre").count()) {
+    await expect(page.locator("#pre"), "DOM: aplicación real lista").toHaveClass(/gone/, { timeout });
+  } else {
+    await expect(page.locator("#grid"), "DOM: tienda real lista").toHaveAttribute("data-listo", "1", { timeout });
+  }
+}
 
 async function advisor(page) {
   if (await page.locator("#drawer").getAttribute("aria-hidden") === "false") {
@@ -160,7 +169,7 @@ async function converge(world, items, stage) {
     sku: line.dataset.sku, cantidad: Number(line.querySelector(".ci-ctl > span").textContent)
   })));
   expect(canonical(dom), `${stage} / DOM: SKU/cantidad sin productos fantasma`).toEqual(canonical(items));
-  const storage = await page.evaluate(() => JSON.parse(localStorage.getItem("vq_carrito_v1") || "[]"));
+  const storage = await page.evaluate(() => (JSON.parse(localStorage.getItem("vq_carrito_v2") || "{}").lineas || []).map(({ sku, cantidad }) => ({ sku, cantidad })));
   expect(canonical(storage), `${stage} / storage: coincide con estado autorizado`).toEqual(canonical(items));
   // PII nunca debe migrar de sessionStorage al almacenamiento persistente.
   expect(await page.evaluate(() => localStorage.getItem("vq_comprador_v1")), `${stage} / storage: sin PII persistente`).toBeNull();
@@ -177,15 +186,18 @@ async function refresh(world, items) {
   await world.page.reload();
   await expect(world.page, "Refresh: permanece en la entrada interactiva, no en la página SEO")
     .toHaveURL(before);
-  await expect(world.page.locator("#pre"), "Refresh: frontend real restaurado").toHaveClass(/gone/);
+  await listo(world.page);
   await converge(world, items, "refresh");
 }
 
 async function seedCatalog(world, items) {
+  let piezas = Number(await world.page.locator("#cart-n").textContent());
   for (const line of items) {
     const card = world.page.locator(`.card[data-sku="${line.sku}"]`);
     await card.getByRole("spinbutton").fill(String(line.cantidad));
     await card.getByRole("button", { name: "Agregar", exact: true }).click();
+    piezas += line.cantidad;
+    await expect(world.page.locator("#cart-n")).toHaveText(String(piezas));
   }
 }
 
@@ -389,7 +401,7 @@ test("Mutación con checkout en vuelo rechaza la respuesta vieja sin recuperar p
   world.release();
   world.paymentHold = null;
   await expect(world.page.locator("#asesor-log .msj.bot").last(), "Checkout en vuelo: respuesta vieja se descarta")
-    .toContainText("No pude generar el link de pago");
+    .toContainText("Tu carrito cambió durante el checkout");
   await expect(world.page.locator('.chat-act[data-acc="pago-listo"]'), "Checkout en vuelo: ningún enlace obsoleto disponible")
     .toHaveCount(0);
   await expect(world.page, "Checkout en vuelo: no redirige al pedido antiguo").toHaveURL(before);
@@ -449,6 +461,67 @@ test("ADV-1b: vaciado viejo no elimina Pulpo agregado mientras el Asesor respond
   await checkout(world, MIXED);
 });
 
+/* ── Fase 1.1 (H2): cambios desde OTRO documento del mismo navegador ──────── */
+async function otraPestana(world, harness, accion) {
+  const otra = await world.page.context().newPage();
+  otra.on("pageerror", e => world.errors.push("otra pestaña: " + e.message));
+  await otra.goto(`${harness.siteUrl}/catalogo/`);
+  await expect(otra.locator("#grid")).toHaveAttribute("data-listo", "1", { timeout: 15_000 });
+  await accion(otra);
+  return otra;
+}
+
+test("H2: respuesta del Asesor mientras otra pestaña agrega no borra lo agregado", async ({ world, harness }) => {
+  await seedCatalog(world, ENDO);
+  world.hold = new Promise(resolve => { world.release = resolve; });
+  const record = await send(world, "vacía mi carrito", { held: true });
+  verified(record, ENDO, [], ["vaciar"]);
+  const otra = await otraPestana(world, harness, async p => {
+    await p.locator('.card[data-sku="ValPulpo"] .add').click();
+  });
+  await advisor(world.page);
+  await world.page.getByRole("button", { name: "Cerrar asesor", exact: true }).click();
+  await converge(world, MIXED, "H2: el evento storage trajo lo de la otra pestaña");
+  await releaseAdvisor(world);
+  await conflict(world, 0, 0);
+  await converge(world, MIXED, "H2: respuesta obsoleta descartada");
+  await otra.close();
+});
+
+test("H2: checkout después de que otra pestaña vació el carrito no cobra lo viejo", async ({ world, harness }) => {
+  await seedCatalog(world, ENDO);
+  const otra = await otraPestana(world, harness, async p => {
+    await p.locator("#cart-btn").click();
+    await p.locator('#drawer .ci[data-sku="ValEnd"] [data-quitar]').click();
+  });
+  await converge(world, [], "H2: vaciado externo reflejado en badge y drawer");
+  const antes = world.payments.length;
+  await expect(world.page.locator("#ir-pagar")).toHaveCount(0);
+  expect(world.payments.length, "no se pide pago de un carrito que ya no existe").toBe(antes);
+  await otra.close();
+});
+
+test("H2: atrás y adelante sincronizan el carrito; registrar si hubo BFCache", async ({ world, harness }, info) => {
+  await world.page.addInitScript(() => {
+    window.persistedHistory = [];
+    addEventListener("pageshow", event => window.persistedHistory.push(event.persisted));
+  });
+  await seedCatalog(world, ENDO);
+  await world.page.goto(`${harness.siteUrl}/`);
+  await expect(world.page.locator("#pre")).toHaveClass(/gone/, { timeout: 20_000 });
+  await world.page.locator("#cart-btn").click();
+  await world.page.locator('#drawer .ci[data-sku="ValEnd"] [data-d="1"]').click();
+  await expect(world.page.locator("#cart-n")).toHaveText("3");
+  await world.page.goBack();
+  await expect(world.page).toHaveURL(`${harness.siteUrl}/catalogo/`);
+  await expect(world.page.locator("#cart-n"), "la página restaurada no muestra el carrito viejo").toHaveText("3");
+  const atras = await world.page.evaluate(() => window.persistedHistory || []);
+  await world.page.goForward();
+  await expect(world.page.locator("#cart-n")).toHaveText("3");
+  const adelante = await world.page.evaluate(() => window.persistedHistory || []);
+  await info.attach("pageshow.json", { body: JSON.stringify({ atras, adelante }), contentType: "application/json" });
+});
+
 test("Dual-button checkout: drawer y chat sólo crean un POST, y el error libera la guardia", async ({ world }) => {
   await send(world, "agrégame 2 Endo");
   world.paymentHold = new Promise(resolve => { world.release = resolve; });
@@ -456,7 +529,8 @@ test("Dual-button checkout: drawer y chat sólo crean un POST, y el error libera
   await converge(world, ENDO, "doble checkout en vuelo");
   await world.page.locator("#ir-pagar").click();
   await advisor(world.page);
-  await world.page.locator('.chat-act[data-acc="pago"]').first().click();
+  // También alcanza al listener mientras el botón que inició el POST está deshabilitado.
+  await world.page.locator('.chat-act[data-acc="pago"]').first().dispatchEvent("click");
   await world.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   expect(world.payments, "Guardia global: drawer + chat no crean otras preferencias").toHaveLength(1);
   world.release();
@@ -466,18 +540,21 @@ test("Dual-button checkout: drawer y chat sólo crean un POST, y el error libera
   expect(world.payments, "Guardia global: permite reintento explícito después del error").toHaveLength(2);
 });
 
-test("Refresh routing: hash de catálogo abierto dentro de SPA permanece interactivo", async ({ world, harness }) => {
+test("Refresh routing: el enlace al catálogo desde la SPA lleva a la tienda canónica", async ({ world, harness }) => {
   test.setTimeout(60_000);
   await world.page.goto(`${harness.siteUrl}/?asesor=1`);
   await expect(world.page.locator("#pre")).toHaveClass(/gone/, { timeout: 20_000 });
-  await converge(world, [], "SPA antes de entrar por hash");
-  await world.page.locator('#drawer-pie a[href="#/catalogo"]').click();
-  await expect(world.page.locator("#v-catalogo")).toHaveClass(/on/);
+  await converge(world, [], "SPA antes de ir a la tienda");
+  await world.page.locator('#drawer-pie a[href="/catalogo/"]').click();
+  await expect(world.page).toHaveURL(`${harness.siteUrl}/catalogo/`);
+  await listo(world.page);
   await refresh(world, []);
 });
 
-test("Refresh routing: navegar de catálogo a Pack conserva SPA y back/forward", async ({ world }) => {
+test("Refresh routing: navegar del hub a Pack conserva SPA y back/forward", async ({ world, harness }) => {
   test.setTimeout(60_000);
+  await world.page.goto(`${harness.siteUrl}/`);
+  await listo(world.page);
   await world.page.evaluate(() => { location.hash = "#/pack"; });
   await expect(world.page.locator("#v-pack")).toHaveClass(/on/);
   await refresh(world, []);
@@ -523,7 +600,7 @@ for (const scenario of [
   });
 }
 
-test("Snapshot canónico: mismo contenido reordenado permite la respuesta honesta", async ({ world }) => {
+test("Gate B · ABA: recuperar el mismo contenido y reordenarlo invalida la respuesta", async ({ world }) => {
   await seedCatalog(world, MIXED);
   world.hold = new Promise(resolve => { world.release = resolve; });
   const final = [{ sku: "ValPulpo", cantidad: 1 }];
@@ -533,17 +610,18 @@ test("Snapshot canónico: mismo contenido reordenado permite la respuesta honest
   await world.page.locator('.ci[data-sku="ValEnd"] .ci-quitar').click();
   await world.page.getByRole("button", { name: "Cerrar carrito", exact: true }).click();
   await seedCatalog(world, ENDO);
-  const reordered = await world.page.evaluate(() => JSON.parse(localStorage.getItem("vq_carrito_v1")));
-  expect(reordered, "Control: cambia el orden real sin cambiar SKU/cantidad").toEqual([MIXED[1], MIXED[0]]);
+  await expect.poll(() => world.page.evaluate(() => JSON.parse(localStorage.getItem("vq_carrito_v2")).lineas
+    .map(({ sku, cantidad }) => ({ sku, cantidad }))), "Control: cambia el orden real sin cambiar SKU/cantidad")
+    .toEqual([MIXED[1], MIXED[0]]);
   await releaseAdvisor(world);
   await advisor(world.page);
   await expect(world.page.locator("#asesor-log .msj.bot").last())
-    .toContainText("Listo. Actualicé tu carrito con el cambio solicitado.");
-  await expect(world.page.locator(".chat-cot")).toHaveCount(1);
-  expect(world.chat, "No regenera la respuesta compatible").toHaveLength(1);
-  await converge(world, final, "reordenamiento equivalente aceptado");
-  await refresh(world, final);
-  await checkout(world, final);
+    .toContainText("Tu carrito cambió mientras respondía; no apliqué ese cambio.");
+  await expect(world.page.locator(".chat-cot")).toHaveCount(0);
+  expect(world.chat, "No repite automáticamente la intención").toHaveLength(1);
+  await converge(world, MIXED, "ABA: conserva ambas mutaciones posteriores");
+  await refresh(world, MIXED);
+  await checkout(world, MIXED);
 });
 
 for (const outcome of ["success", "invalidated"]) {
@@ -561,7 +639,7 @@ for (const outcome of ["success", "invalidated"]) {
     await converge(world, final, "guardia antes de resolver");
     await world.page.locator("#ir-pagar").click();
     await advisor(world.page);
-    await world.page.locator('.chat-act[data-acc="pago"]').first().click();
+    await world.page.locator('.chat-act[data-acc="pago"]').first().dispatchEvent("click");
     await world.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     expect(world.payments, "Guardia sigue global aunque cambie el carrito").toHaveLength(1);
     const before = world.page.url();
@@ -570,7 +648,7 @@ for (const outcome of ["success", "invalidated"]) {
     if (outcome === "success") {
       await expect(world.page.locator('.chat-act[data-acc="pago-listo"]')).toHaveCount(1);
     } else {
-      await expect(world.page.locator("#asesor-log .msj.bot").last()).toContainText("No pude generar el link de pago");
+      await expect(world.page.locator("#asesor-log .msj.bot").last()).toContainText("Tu carrito cambió durante el checkout");
       await expect(world.page.locator('.chat-act[data-acc="pago-listo"]')).toHaveCount(0);
     }
     await expect(world.page, "No navega sin confirmar ni con respuesta invalidada").toHaveURL(before);
@@ -593,6 +671,7 @@ test("Refresh routing: entrada SPA con query viejo prioriza hash; páginas SEO m
     await expect(world.page).toHaveURL(`${harness.siteUrl}/${route}/`);
     await expect(world.page.locator('link[rel="canonical"]'))
       .toHaveAttribute("href", `https://valquiriainc.com/${route}/`);
-    await expect(world.page.locator("#asesor")).toHaveCount(0);
+    // /catalogo/ ya vende con el mismo Asesor; las divisiones lo reciben en Fase 2.
+    await expect(world.page.locator("#asesor")).toHaveCount(route === "catalogo" ? 1 : 0);
   }
 });

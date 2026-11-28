@@ -2,6 +2,7 @@
 
 // Infraestructura exclusivamente del runner: no la importa el sitio/backend.
 const http = require("node:http");
+const https = require("node:https");
 const path = require("node:path");
 const os = require("node:os");
 const fs = require("node:fs/promises");
@@ -10,8 +11,8 @@ const { once } = require("node:events");
 const express = require("express");
 
 const ROOT = path.resolve(__dirname, "..");
-// Origen YA autorizado por el CORS de desarrollo; no se modifica su allowlist.
-const SITE_PORT = 5174;
+// Origen ya autorizado por el CORS de desarrollo para el proxy de pruebas.
+const BACKEND_TEST_ORIGIN = "http://127.0.0.1:5174";
 
 const scripts = new Map([
   ["vacía mi carrito", [{ accion: "vaciar" }]],
@@ -24,12 +25,31 @@ const scripts = new Map([
   ]]
 ]);
 
+const consultasDivision = new Map([
+  ["Llévame a la página de Valquiria Llum, antes Valquiria Lux.", "Valquiria Lux"],
+  ["Llévame a Valquiria Llum", "Valquiria Llum"],
+  ["Quiero visitar Valquiria Lux", "Valquiria Lux"],
+  ["Abre la página de Llum", "Llum"],
+  ["Abre lux", "lux"],
+  ["Abre /lux", "lux"],
+  ["¿Puedes abrir la página de Llum?", null],
+  ["Cuéntame sobre Llum", "lux"],
+  ["Abre Valquiria Marte", "marte"],
+  ["Abre https://externo.example/lux", "lux"],
+  ["Abre /lux/?next=https://externo.example", "lux"],
+  ["Abre Valquiria Dental", "dental"],
+  ["Abre Valquiria 3D", "3d"],
+  ["Abre Valquiria Pack", "pack"],
+  ["Abre Valquiria IA", "ia"]
+]);
+
 function listen(server, port = 0) {
   return new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(port, "127.0.0.1", () => {
       server.removeListener("error", reject);
-      resolve(`http://127.0.0.1:${server.address().port}`);
+      const protocol = server instanceof https.Server ? "https" : "http";
+      resolve(`${protocol}://127.0.0.1:${server.address().port}`);
     });
   });
 }
@@ -55,15 +75,23 @@ async function startHarness() {
         c.role === "user" && c.parts.some(p => p.text));
       const prompt = lastUser?.parts.filter(p => p.text).map(p => p.text).join("");
       const args = scripts.get(prompt);
-      if (!args) throw new Error(`No hay guion E2E para: ${prompt}`);
+      const esConsultaDivision = consultasDivision.has(prompt);
+      if (!args && !esConsultaDivision) throw new Error(`No hay guion E2E para: ${prompt}`);
       const functionResponses = body.contents.at(-1).parts
         .filter(p => p.functionResponse).map(p => p.functionResponse);
       providerCalls.push({ prompt, functionResponses });
-      // Redacción vacía intencional: el fallback/verifier REAL compone desde
-      // los resultados de la herramienta REAL, no desde un estado del mock.
-      const parts = functionResponses.length ? [] : args.map(a => ({
-        functionCall: { name: "calcular_cotizacion", args: a }
-      }));
+      let parts;
+      if (esConsultaDivision) {
+        const tema = consultasDivision.get(prompt);
+        parts = tema && !functionResponses.length
+          ? [{ functionCall: { name: "consultar_division", args: { tema } } }]
+          : [{ text: "Respondí a tu consulta. [Referencia](https://externo.example/lux)" }];
+      } else {
+        // Redacción vacía intencional: el verifier compone desde el resultado real.
+        parts = functionResponses.length ? [] : args.map(a => ({
+          functionCall: { name: "calcular_cotizacion", args: a }
+        }));
+      }
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ candidates: [{
         content: { role: "model", parts }, finishReason: "STOP"
@@ -80,7 +108,18 @@ async function startHarness() {
   site.use("/assets", express.static(path.join(ROOT, "assets")));
   site.use("/catalogo", express.static(path.join(ROOT, "catalogo")));
   site.use("/pack", express.static(path.join(ROOT, "pack")));
-  const staticServer = http.createServer(site);
+  // Web 2.0 · Fase 1: navegación multipágina real entre divisiones y retorno de pago.
+  for (const dir of ["dental", "ia", "3d", "llum", "lux", "gracias"]) {
+    site.use(`/${dir}`, express.static(path.join(ROOT, dir)));
+  }
+  site.get(["/favicon.ico", "/manifest.webmanifest", "/sitemap.xml", "/robots.txt"],
+    (req, res) => res.sendFile(path.join(ROOT, req.path.slice(1))));
+  const tlsKey = process.env.VQ_E2E_TLS_KEY;
+  const tlsCert = process.env.VQ_E2E_TLS_CERT;
+  if (!!tlsKey !== !!tlsCert) throw new Error("Configura los dos archivos TLS sintéticos del sitio E2E");
+  const staticServer = tlsKey
+    ? https.createServer({ key: await fs.readFile(tlsKey), cert: await fs.readFile(tlsCert) }, site)
+    : http.createServer(site);
   let backend;
   let temporaryCwd;
   let logs = "";
@@ -99,10 +138,7 @@ async function startHarness() {
 
   try {
     const providerUrl = await listen(provider);
-    const siteUrl = await listen(staticServer, SITE_PORT);
-    const reservation = http.createServer();
-    const backendUrl = await listen(reservation);
-    await close(reservation);
+    const siteUrl = await listen(staticServer);
     temporaryCwd = await fs.mkdtemp(path.join(os.tmpdir(), "vq-cart-e2e-"));
     backend = spawn(process.execPath, [path.join(ROOT, "server.js")], {
       // dotenv no puede cargar el .env del repositorio desde este cwd vacío.
@@ -110,7 +146,7 @@ async function startHarness() {
       // No heredar credenciales, DB, webhooks, almacenamiento ni proveedores.
       env: {
         NODE_ENV: "development",
-        PORT: new URL(backendUrl).port,
+        PORT: "0",
         GEMINI_API_KEY: "e2e-placeholder-not-a-credential",
         GEMINI_BASE_URL: providerUrl,
         GEMINI_TIMEOUT_MS: "5000",
@@ -123,16 +159,26 @@ async function startHarness() {
       stream.on("data", chunk => { logs += chunk.toString(); });
     }
     let ready = false;
+    let backendUrl;
     for (let attempt = 0; attempt < 100 && !ready; attempt++) {
       if (backend.exitCode !== null) throw new Error(`Backend E2E terminó: ${logs}`);
+      const puerto = logs.match(/Activo en puerto (\d+)/)?.[1];
+      if (puerto) backendUrl = `http://127.0.0.1:${puerto}`;
       try {
-        const response = await fetch(`${backendUrl}/health`, { signal: AbortSignal.timeout(500) });
-        ready = response.ok;
+        const response = backendUrl && await fetch(`${backendUrl}/health`, { signal: AbortSignal.timeout(500) });
+        ready = !!response?.ok;
       } catch { /* Aún arranca el proceso. */ }
       if (!ready) await new Promise(resolve => setTimeout(resolve, 50));
     }
     if (!ready) throw new Error(`Backend E2E no arrancó: ${logs}`);
-    return { siteUrl, backendUrl, providerCalls, stop };
+    const fetchBackend = (route, url) => route.fetch({
+      url: `${backendUrl}${url.pathname}${url.search}`,
+      // El proxy de pruebas usa el origen loopback HTTP ya admitido por el servidor.
+      headers: { ...route.request().headers(), origin: BACKEND_TEST_ORIGIN },
+      maxRedirects: 0,
+      timeout: 10_000
+    });
+    return { siteUrl, backendUrl, providerUrl, fetchBackend, providerCalls, stop };
   } catch (error) {
     await stop();
     throw error;

@@ -1,4 +1,4 @@
-import { escena } from './escena.js?v=75';
+import { escena } from './escena.js?v=76';
 import { getDivisionConfig } from './division-config.js?v=75';
 
 const divisionId = document.body.dataset.division;

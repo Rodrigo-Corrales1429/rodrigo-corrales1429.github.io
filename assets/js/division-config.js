@@ -10,7 +10,7 @@ export const LUX_MODEL = '/assets/valquiria-lux-web.glb';
 
 /* `progress` es hasta dónde imprime la pieza de cada división, y es una
    afirmación sobre el NEGOCIO, no un ajuste visual: Dental está en producción
-   y su molar imprime entero; IA va al 94 % porque está en beta; 3D, Pack y Lux
+   y su molar imprime entero; IA va al 94 % porque está en beta; 3D, Pack y Llum
    imprimen la fracción que corresponde a lo construido de cada taller. Los
    mismos números viven en las RUTAS del hub (app.js) — si cambian ahí, cambian
    aquí, o el visitante vería dos verdades distintas de la misma división. */
@@ -48,12 +48,12 @@ export const DIVISION_CONFIG = Object.freeze({
     title: 'Valquiria Pack'
   }),
   lux: Object.freeze({
-    route: '/lux/',
+    route: '/llum/',
     figure: 'lampara',
     model: LUX_MODEL,
     progress: 0.68,
     side: 0,
-    title: 'Valquiria Lux'
+    title: 'Valquiria Llum'
   })
 });
 

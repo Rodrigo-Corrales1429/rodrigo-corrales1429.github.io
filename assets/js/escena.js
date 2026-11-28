@@ -15,7 +15,7 @@
    ═══════════════════════════════════════════════════════════════════════════ */
 import * as THREE from 'three';
 import { FIGURAS } from './figuras.js?v=75';
-import { cargarModelo, animarMallas, GLSL_IDLE } from './modelo.js?v=75';
+import { cargarModelo, animarMallas, GLSL_IDLE } from './modelo.js?v=76';
 
 /* ── Las piezas esculpidas ─────────────────────────────────────────────────
    Cualquier figura puede declarar un `glb` en figuras.js y dejar de ser una

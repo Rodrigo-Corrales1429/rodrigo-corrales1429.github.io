@@ -44,8 +44,8 @@ const {
   leadsCrudos
 } = require("./gemini-tools.js");
 const { getProductoPorSku } = require("./catalog.js");
-const { centavosAPesos, calcularCotizacion } = require("./quote-engine.js");
-const { resumenDivisionesParaPrompt } = require("./conocimiento.js");
+const { centavosAPesos, calcularCotizacion, validarYNormalizarItems } = require("./quote-engine.js");
+const { destinoNavegacionDivision, resumenDivisionesParaPrompt } = require("./conocimiento.js");
 const {
   construirPreferencia,
   crearPreferencia,
@@ -369,7 +369,7 @@ ${resumenDivisionesParaPrompt()}
 
 REGLA DE ESTADO — la más importante de todo este documento:
 CUATRO de las cinco divisiones están ACTIVAS y toman proyectos desde hoy:
-Dental, 3D, Pack e IA. Solo Valquiria Lux sigue en construcción.
+Dental, 3D, Pack e IA. Solo Valquiria Llum (antes Valquiria Lux) sigue en construcción.
 Lo que cambia entre ellas no es si trabajan: es QUÉ TAN FIRME es el número que
 puedes dar. Hay tres grados, y confundirlos es el peor error posible:
 
@@ -382,7 +382,7 @@ puedes dar. Hay tres grados, y confundirlos es el peor error posible:
                      puedes dar, pero SIEMPRE presentados como estimación
                      preliminar que un especialista confirma con el archivo o
                      con el producto en la mano. Nunca los llames "precio".
-  SIN NÚMERO       → Valquiria Lux, y los proyectos de consultoría de IA a la
+  SIN NÚMERO       → Valquiria Llum, y los proyectos de consultoría de IA a la
                      medida. Ahí tu trabajo es entender el proyecto, orientar
                      con criterio técnico real y registrar el interés.
 
@@ -433,6 +433,8 @@ consultar_division(tema)  → El conocimiento oficial de la empresa. Temas:
                             Llámala ANTES de afirmar cualquier cosa sobre lo
                             que Valquiria hace o puede hacer, y antes de
                             explicar temas técnicos (FDM, resina, materiales).
+                            Si piden abrir la página de una división, consulta
+                            esa división. El servidor decide si ofrece un enlace.
 buscar_productos(query)   → Catálogo Dental por lenguaje natural.
 listar_catalogo()         → Catálogo Dental completo.
 calcular_cotizacion(items, accion)
@@ -459,7 +461,7 @@ cotizar_dental_os(dentistas)
                             dentistas atienden. NO lo confundas con los
                             modelos dentales de práctica.
 registrar_interes(...)    → Captura de proyecto para lo que no cierras tú:
-                            Lux, consultoría de IA, mayoreo, y el cierre de
+                            Llum, consultoría de IA, mayoreo, y el cierre de
                             toda estimación de 3D o Pack.
 
 ═══════════════════════════════════════════════════════════════════
@@ -529,7 +531,7 @@ D-bis · CORRECCIÓN DEL PEDIDO
       Lee siempre "carrito_final" de la respuesta: ESE es el pedido que tiene
       el cliente en pantalla, y es lo que debes describirle.
 
-D · PROYECTO A MEDIDA  (3D, Pack, Lux, IA — aquí está el valor grande)
+D · PROYECTO A MEDIDA  (3D, Pack, Llum, IA — aquí está el valor grande)
     "quiero automatizar mi clínica", "necesito empaque para mi producto",
     "tengo una pieza que imprimir", "me interesa lo de inteligencia artificial"
     → Modo consultor, en este orden:
@@ -998,6 +1000,7 @@ function tarjetaProducto(sku) {
  *    el carrito de la esquina se queda en cero — el bug exacto que motivó
  *    esta versión.
  *  - Un lead registrado viaja con un botón de WhatsApp para adelantarse.
+ *  - Una solicitud explícita de visitar una división ofrece un enlace propio.
  */
 async function correrConversacion(historialInicial, contextoSesion = "", carrito = [],
   { contactoRetenido = {}, leads = new Map() } = {}) {
@@ -1016,8 +1019,10 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
   const herramientasUsadas = [];
   const resultadosHerramientas = [];
   const evidenciasMutacion = [];
+  const ultimoUsuario = historialInicial.findLast(m => m.role === "user");
+  const destino = destinoNavegacionDivision(ultimoUsuario?.parts.map(p => p.text).join(" "));
 
-  const empaquetar = (texto) => {
+  const empaquetar = async (texto) => {
     const productosFinales = ultimaCotizacion
       ? []
       : skusParaTarjetas.map(tarjetaProducto).filter(Boolean).slice(0, 4);
@@ -1045,6 +1050,19 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
           `Hola Valquiria, acabo de registrar mi interés con el Asesor ` +
           `(folio ${ultimoLead.folio}). Quiero platicar con un especialista.`
       });
+    }
+    if (destino) {
+      const esDivisionPedida = r => r?.ok && r.tipo === "division" && r.contenido?.clave === destino.clave;
+      let ficha = resultadosHerramientas.find(({ nombre, resultado }) =>
+        nombre === "consultar_division" && esDivisionPedida(resultado))?.resultado;
+      if (!ficha) {
+        // Una ruta válida no depende de que el modelo elija la herramienta.
+        ficha = await ejecutarHerramienta({ name: "consultar_division", args: { tema: destino.clave } }, ctxHerramientas);
+        herramientasUsadas.push("consultar_division");
+      }
+      if (esDivisionPedida(ficha)) {
+        acciones.push({ tipo: "ir", ruta: destino.ruta, texto: `Abrir ${ficha.contenido.titulo}` });
+      }
     }
     return {
       reply: texto,
@@ -1314,6 +1332,56 @@ const MAX_PEDIDOS = 300;
 let pedidosEnCreacion = 0;
 let ultimoAvisoSinLugar = 0;
 
+/* Sólo para persistencia legacy. El proceso guarda intentos y resultados
+   durante 25 horas; PostgreSQL usa la tabla durable de payment_attempts. */
+const INTENTOS_LEGACY = new Map();
+const VENTANA_INTENTO_LEGACY = 25 * 60 * 60 * 1000;
+const MENSAJE_INTENTO_INCIERTO = "No pudimos confirmar el estado de tu intento de pago. Para evitar un posible cobro duplicado, no vuelvas a pagar por ahora.";
+
+const pruebaTerminal = (key, error = "El intento anterior ya concluyó.") => ({
+  error, estado_intento: "terminal", intento_confirmado: key
+});
+
+function tomarIntentoLegacy(dueno, idempotencyKey, items, comprador, crear) {
+  const ahora = Date.now();
+  for (const [clave, entrada] of INTENTOS_LEGACY) {
+    if (entrada.vence <= ahora && entrada.estado === "terminal") INTENTOS_LEGACY.delete(clave);
+  }
+  const clave = dueno + ":" + idempotencyKey;
+  const lineas = validarYNormalizarItems(items).sort((a, b) => a.sku.localeCompare(b.sku));
+  const huella = crypto.createHash("sha256").update(JSON.stringify({ lineas, comprador })).digest("hex");
+  const anterior = INTENTOS_LEGACY.get(clave);
+  if (anterior && anterior.huella !== huella) {
+    return { status: 409, body: { error: "El reintento no coincide con el pedido original.", estado_intento: "conflicto" } };
+  }
+  if (anterior?.estado === "terminal") {
+    return { status: 409, body: pruebaTerminal(idempotencyKey) };
+  }
+  if (anterior?.estado === "listo") {
+    const pedido = PEDIDOS.get(anterior.resultado.folio);
+    if (pedido && ["approved", "rejected", "cancelled", "refunded", "charged_back"].includes(pedido.estado)) {
+      anterior.estado = "terminal";
+      anterior.vence = ahora + VENTANA_INTENTO_LEGACY;
+      return { status: 409, body: pruebaTerminal(idempotencyKey) };
+    }
+    if (pedido && Date.parse(pedido.vence) > ahora) return { status: 200, body: anterior.resultado };
+    return { status: 503, body: { error: MENSAJE_INTENTO_INCIERTO, estado_intento: "incierto" } };
+  }
+  if (anterior) {
+    return { status: 503, body: {
+      error: anterior.estado === "incierto" ? MENSAJE_INTENTO_INCIERTO : "Ya estamos preparando este intento. Puedes consultar el mismo intento de nuevo.",
+      estado_intento: anterior.estado
+    } };
+  }
+  if (!crear) return null;
+  if (INTENTOS_LEGACY.size >= MAX_PEDIDOS * 8) {
+    return { status: 503, body: { error: "No hay espacio para otro intento de pago." } };
+  }
+  const entrada = { clave, huella, estado: "en_curso", vence: ahora + VENTANA_INTENTO_LEGACY };
+  INTENTOS_LEGACY.set(clave, entrada);
+  return { entrada };
+}
+
 function hayLugarParaPedido() {
   const r = hacerLugar(PEDIDOS, { max: MAX_PEDIDOS, nuevos: pedidosEnCreacion + 1,
     vigenciaMs: VIGENCIA_MIN * 60_000 });
@@ -1359,19 +1427,12 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
   const requestId = crypto.randomUUID();
   let folioLog = "no-disponible";
   let ocupaLugar = false;
+  let intentoLegacy;
+  const idempotencyKey = req.get("idempotency-key");
   try {
     const mpToken = process.env.MP_ACCESS_TOKEN;
-    if (!mpToken) {
-      console.warn(
-        "[/api/pago] ⚠️  CONFIGURACIÓN — falta MP_ACCESS_TOKEN en el entorno. " +
-        "El botón de pago cae a WhatsApp. Ver PAGOS.md."
-      );
-      return res.status(503).json({
-        error:
-          "El pago en línea no está disponible en este momento. Cierra tu " +
-          "pedido por WhatsApp y con gusto te atendemos."
-      });
-    }
+    const soloConsulta = req.body?.recuperar_intento === true;
+    const crear = !!mpToken && !soloConsulta;
 
     /* SIN VISITANTE NO HAY PEDIDO. El dueño de la reserva es el UUID v4 que
        manda la tienda (ver identidad.js); sin uno válido no se aparta nada ni
@@ -1422,9 +1483,30 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
     if (COMERCIO && MODO_PERSISTENCIA !== "postgres") {
       return res.status(503).json({ error: COMERCIO.MESSAGE });
     }
-    const idempotencyKey = req.get("idempotency-key");
-    if (COMERCIO && idempotencyKey !== undefined && !/^[A-Za-z0-9_-]{8,120}$/.test(idempotencyKey)) {
+    if ((idempotencyKey !== undefined || soloConsulta) && !/^[A-Za-z0-9_-]{8,120}$/.test(idempotencyKey || "")) {
       return res.status(400).json({ error: "Clave de reintento inválida." });
+    }
+    if (COMERCIO && idempotencyKey !== undefined) {
+      let lineas;
+      try { lineas = validarYNormalizarItems(items); }
+      catch (error) { return res.status(400).json({ error: error.message }); }
+      const existente = await COMERCIO.recoverCheckout({ items: lineas, identity: dueno,
+        buyer: comprador.datos, idempotencyKey });
+      if (existente?.conflict) return res.status(409).json({ error: "El reintento no coincide con el pedido original.", estado_intento: "conflicto" });
+      if (existente?.terminal) return res.status(409).json(pruebaTerminal(idempotencyKey));
+      if (existente) return await responderIntentoPostgres(existente, res, mpToken, idempotencyKey, crear);
+    } else if (idempotencyKey !== undefined) {
+      let intento;
+      try { intento = tomarIntentoLegacy(dueno, idempotencyKey, items, comprador.datos, crear); }
+      catch (error) { return res.status(400).json({ error: error.message }); }
+      if (intento && !intento.entrada) return res.status(intento.status).json(intento.body);
+      intentoLegacy = intento?.entrada;
+    }
+    if (!crear) {
+      if (!mpToken) console.warn("[/api/pago] configuración del proveedor no disponible");
+      return res.status(503).json(idempotencyKey
+        ? { error: COMERCIO?.UNCERTAIN_MESSAGE || MENSAJE_INTENTO_INCIERTO, estado_intento: "incierto" }
+        : { error: "El pago en línea no está disponible. Podemos atenderte por WhatsApp." });
     }
     // El motor comprueba existencia/stock físico; TX1 decide disponibilidad y reservas
     // bajo locks (incluye el apartado propio de un reintento, sin rechazarlo dos veces).
@@ -1565,13 +1647,21 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
     try {
       data = await crearPreferencia(preferencia, mpToken, conTimeout);
     } catch (e) {
+      const codigo = Number(e.mpStatus);
+      const rechazoDefinitivo = codigo >= 400 && codigo < 500 && ![408, 429].includes(codigo);
+      if (intentoLegacy && !rechazoDefinitivo) {
+        intentoLegacy.estado = "incierto";
+        throw e;
+      }
       /* Si Mercado Pago no da el link, la mercancía apartada vuelve al
          mostrador ya mismo. Dejarla reservada hasta que caduque bloquearía
          stock vendible por un fallo que no es del cliente. */
       inventario.liberar(folio);
+      if (intentoLegacy && rechazoDefinitivo) intentoLegacy.estado = "terminal";
       throw e;
     }
 
+    if (intentoLegacy) intentoLegacy.estado = "incierto";
     recordarPedido(folio, {
       estado: "pendiente",
       creado: new Date().toISOString(),
@@ -1624,7 +1714,7 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
       );
     }
 
-    return res.json({
+    const resultado = {
       url: data.init_point,
       folio,
       total: centavosAPesos(totalCentavos),
@@ -1652,21 +1742,33 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
       /* El link de sandbox solo aparece con credenciales de prueba; sirve
          para ensayar el flujo completo sin cobrar de verdad. */
       url_prueba: data.sandbox_init_point || undefined
-    });
+    };
+    if (intentoLegacy) {
+      intentoLegacy.resultado = resultado;
+      intentoLegacy.estado = "listo";
+    }
+    return res.json(resultado);
   } catch (e) {
     if (COMERCIO) {
       COMERCIO.state.checkout_failures++;
       console.error("[commerce] checkout_failed");
-      return res.status(503).json({ error: res.locals.preferenceUnconfirmed ? COMERCIO.UNCERTAIN_MESSAGE : COMERCIO.MESSAGE });
+      if (res.locals.preferenceTerminal) return res.status(503).json(pruebaTerminal(idempotencyKey, COMERCIO.MESSAGE));
+      return res.status(503).json({ error: res.locals.preferenceUnconfirmed ? COMERCIO.UNCERTAIN_MESSAGE : COMERCIO.MESSAGE,
+        estado_intento: res.locals.preferenceUnconfirmed ? "incierto" : undefined });
+    }
+    if (intentoLegacy?.estado === "incierto") {
+      return res.status(503).json({ error: MENSAJE_INTENTO_INCIERTO, estado_intento: "incierto" });
     }
     console.error(`[/api/pago] req_id=${requestId} folio=${folioLog} fallo mp_http=${Number(e.mpStatus) || 0}`);
     return res.status(502).json({
       error:
         "No pude generar el link de pago en este momento. Intenta de nuevo " +
-        "o cierra tu pedido por WhatsApp al +52 771 795 9131."
+        "o cierra tu pedido por WhatsApp al +52 771 795 9131.",
+      ...(intentoLegacy?.estado === "terminal" ? pruebaTerminal(idempotencyKey) : {})
     });
   } finally {
     /* Creado (ya está en PEDIDOS) o descartado: deja de contar como en curso. */
+    if (intentoLegacy?.estado === "en_curso") INTENTOS_LEGACY.delete(intentoLegacy.clave);
     if (ocupaLugar) pedidosEnCreacion--;
   }
 });
@@ -1692,8 +1794,16 @@ async function checkoutPostgres({ res, cot, dueno, comprador, idempotencyKey,
         "No puedo apartar esas cantidades para pago en línea. Ajusta el pedido o escríbenos por WhatsApp al +52 771 795 9131.",
       motivo: motives[prepared.reason] || "stock" });
   }
-  const claim = await COMERCIO.claimPreference(prepared.attemptId);
-  if (claim.busy || claim.closed) return res.status(503).json({ error: claim.uncertain ? COMERCIO.UNCERTAIN_MESSAGE : COMERCIO.MESSAGE });
+  return responderIntentoPostgres(prepared, res, mpToken, idempotencyKey, true);
+}
+
+async function responderIntentoPostgres(prepared, res, mpToken, idempotencyKey, crear) {
+  const claim = await COMERCIO.claimPreference(prepared.attemptId, { crear });
+  if (claim.terminal && idempotencyKey) return res.status(503).json(pruebaTerminal(idempotencyKey, COMERCIO.MESSAGE));
+  if (claim.busy || claim.closed) return res.status(503).json({
+    error: claim.uncertain ? COMERCIO.UNCERTAIN_MESSAGE : COMERCIO.MESSAGE,
+    estado_intento: claim.uncertain ? "incierto" : undefined
+  });
   const order = await COMERCIO.read(prepared.folio);
   const response = url => res.json({ url, folio: order.folio, total: centavosAPesos(Number(order.total_centavos)),
     total_centavos: Number(order.total_centavos), desglose: order.shipping_quote.desglose });
@@ -1722,8 +1832,11 @@ async function checkoutPostgres({ res, cot, dueno, comprador, idempotencyKey,
     }
   } catch (error) {
     const definitive = Number(error.mpStatus) >= 400 && Number(error.mpStatus) < 500 && ![408, 429].includes(Number(error.mpStatus));
-    if (definitive) res.locals.preferenceUnconfirmed = false;
-    await COMERCIO.failPreference(claim.attempt, definitive);
+    const recorded = await COMERCIO.failPreference(claim.attempt, definitive);
+    if (definitive && recorded) {
+      res.locals.preferenceUnconfirmed = false;
+      res.locals.preferenceTerminal = !!idempotencyKey;
+    }
     throw error;
   }
   await COMERCIO.attachPreference(claim.attempt, data);
@@ -2229,7 +2342,7 @@ app.post("/api/envio", limitarPulso, async (req, res) => {
  * personas — y así no hay que pedir consentimiento de cookies.
  */
 const RUTAS_CONOCIDAS = new Set([
-  "/", "/dental/", "/ia/", "/3d/", "/pack/", "/lux/", "/catalogo/", "/404"
+  "/", "/dental/", "/ia/", "/3d/", "/pack/", "/llum/", "/lux/", "/catalogo/", "/404"
 ]);
 
 app.post("/api/evento", limitarPulso, (req, res) => {
@@ -2685,10 +2798,11 @@ setInterval(() => {
   );
 }, RELOJ_RESUMEN_MS).unref();
 
-const servidor = app.listen(port, () => {
-  console.log(`[Valquiria Backend v4] Activo en puerto ${port}`);
+const direccionEscucha = port === "0" ? { port: 0, host: "127.0.0.1" } : port;
+const servidor = app.listen(direccionEscucha, () => {
+  console.log(`[Valquiria Backend v4] Activo en puerto ${servidor.address().port}`);
   console.log(`[Valquiria Backend v4] Modelo: ${MODELO} · thinking: ${THINKING_BUDGET}`);
-  console.log(`[Valquiria Backend v4] Divisiones cargadas: 3D, Dental, Pack, Lux, IA`);
+  console.log(`[Valquiria Backend v4] Divisiones cargadas: 3D, Dental, Pack, Llum, IA`);
   console.log(
     `[Valquiria Backend v4] Herramientas: ` +
     TOOLS[0].functionDeclarations.map(d => d.name).join(", ")

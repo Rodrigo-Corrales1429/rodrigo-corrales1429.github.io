@@ -328,7 +328,9 @@ async function main() {
     });
     await prueba("la tienda manda su visitante, generado con el contrato compartido", () => {
       const front = leer("assets/js/app.js");
-      afirmar(/\n {8}visitante: Visitante\.id\(\)\n/.test(front), "el cuerpo de /api/pago ya no lleva el visitante");
+      afirmar(front.includes("Intentos.preparar(snapshot, comprador, Visitante.id())") &&
+        /body: JSON\.stringify\(\{ items: intento\.snapshot\.items, comprador, visitante: intento\.visitante,/.test(front),
+        "el checkout no conserva y envía un visitante del contrato compartido");
       afirmar(/import \{ visitanteDeSesion \} from '\.\/visitante\.js\?v=\d+';/.test(front),
         "app.js dejó de usar visitante.js: el formato volvería a poder divergir del servidor");
     });
@@ -456,7 +458,8 @@ async function main() {
       afirmar(/const visible = sinTarjetas\(texto\);[\s\S]*?this\.hilo\.usuario\(texto, visible\);/.test(sinComentarios),
         "lo que escribe la persona dejó de pasar por el hilo con su versión visible sin tarjetas");
       afirmar(/hiloRecortado\(\) \{ return this\.hilo\.paraEnviar\(\); \}/.test(sinComentarios) &&
-        /body: JSON\.stringify\(\{ messages: this\.hiloRecortado\(\), carrito: Carrito\.lista\(\) \}\)/.test(sinComentarios),
+        /body: JSON\.stringify\(\{ messages: this\.hiloRecortado\(\), carrito: items \}\)/.test(sinComentarios) &&
+        /this\.pedirAlServidor\(carritoSolicitado\.items\)/.test(sinComentarios),
         "/api/chat dejó de enviar solo el hilo del modelo");
       afirmar(/'\\nEnvío' \+ \(sinCp \? '' : ' a CP ' \+ e\.cp\)/.test(fuente) &&
         /\(cp && !sinCp \? ' a CP ' \+ cp : ''\)/.test(fuente), "el desglose para el modelo volvió a llevar el CP");
@@ -671,7 +674,9 @@ async function main() {
       /* Cableado: arrancar() purga ANTES de leer al comprador, y el comprador
          ya no lee de localStorage (Memoria sin «persistente»). */
       const front = leer("assets/js/app.js").replace(/\/\*[\s\S]*?\*\//g, "");
-      afirmar(/function arrancar\(\) \{\s*try \{ purgarCompradorAntiguo\(localStorage\); \} catch \{\s*\}[\s\S]*?Comprador\.cargar\(\);/.test(front),
+      const arranque = front.slice(front.indexOf("function arrancar()"), front.indexOf("function arrancarPortada"));
+      afirmar(arranque.indexOf("purgarCompradorAntiguo(localStorage)") >= 0 &&
+        arranque.indexOf("purgarCompradorAntiguo(localStorage)") < arranque.indexOf("Comprador.cargar()"),
         "arrancar() no purga el comprador viejo antes de Comprador.cargar()");
       const comprador = front.slice(front.indexOf("const Comprador = {"), front.indexOf("revisar(id, bruto)"));
       afirmar(/Memoria\.leer\(this\.LLAVE\)/.test(comprador) && !/Memoria\.(leer|escribir)\(this\.LLAVE,[^)]*true\)/.test(comprador) &&
@@ -833,7 +838,7 @@ async function main() {
     });
     await prueba("ninguna página deja ejecutar scripts en línea que no estén firmados", () => {
       const paginas = ["index.html", "dental/index.html", "ia/index.html", "3d/index.html",
-        "pack/index.html", "lux/index.html", "gracias/index.html", "admin/index.html"];
+        "pack/index.html", "llum/index.html", "lux/index.html", "gracias/index.html", "admin/index.html"];
       for (const p of paginas) {
         const csp = (leer(p).match(/http-equiv="Content-Security-Policy" content="([^"]+)"/) || [])[1] || "";
         const scriptSrc = (csp.match(/script-src([^;]*)/) || [])[1] || "";
@@ -1192,7 +1197,7 @@ async function main() {
       afirmar(cmp(actual, declarado) >= 0, `este Node (${process.version}) no cumple ${pkg.engines.node}`);
     });
     await prueba("ninguna página ejecuta JavaScript servido por terceros", () => {
-      for (const p of ["index.html", "dental/index.html", "ia/index.html", "3d/index.html", "pack/index.html", "lux/index.html", "admin/index.html"]) {
+      for (const p of ["index.html", "dental/index.html", "ia/index.html", "3d/index.html", "pack/index.html", "llum/index.html", "lux/index.html", "admin/index.html"]) {
         const html = leer(p);
         const mapa = (html.match(/<script type="importmap">([\s\S]*?)<\/script>/) || [])[1];
         if (mapa) {

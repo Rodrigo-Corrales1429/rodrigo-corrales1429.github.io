@@ -110,4 +110,10 @@ async function getOrder(pool, folio) {
   });
 }
 
-module.exports = { prepareCheckout, prepareCheckoutTx, getOrder };
+async function checkoutPorIdempotencia(pool, idempotencyKey, hashKey) {
+  return (await pool.query(`SELECT a.id AS "attemptId", o.folio FROM payment_attempts a
+    JOIN orders o ON o.id=a.order_id WHERE a.idempotency_key_hash=$1`,
+  [digest(idempotencyKey, hashKey)])).rows[0] || null;
+}
+
+module.exports = { prepareCheckout, prepareCheckoutTx, getOrder, checkoutPorIdempotencia };

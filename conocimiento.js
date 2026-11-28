@@ -55,7 +55,7 @@ const EMPRESA = {
     venta_en_linea: "Valquiria Dental (catálogo con pago en línea)",
     con_cotizacion_automatica:
       "Dental (precio firme), 3D (estimación por peso/hora), Pack (rango por " +
-      "molde y tiraje). Lux e IA se cierran con especialista.",
+      "molde y tiraje). Llum e IA se cierran con especialista.",
     whatsapp: "+52 771 795 9131",
     correo: "ventas@valquiriadental.com"
   },
@@ -223,9 +223,13 @@ const DIVISIONES = {
 
   // ══════════════════════════════════════════════════════════════════════
   lux: {
+    // La clave técnica `lux` se conserva (contratos de herramientas y leads).
+    // Nombre comercial oficial: Valquiria Llum («luz» en catalán). «Valquiria
+    // Lux» es la denominación anterior y se reconoce como alias.
     clave: "lux",
     numero: "División 04",
-    titulo: "Valquiria Lux",
+    titulo: "Valquiria Llum",
+    nombre_anterior: "Valquiria Lux",
     subtitulo: "Iluminación y diseño",
     estado: "EN CONSTRUCCIÓN — no vende en línea todavía",
     promesa: "Luz impresa, capa sobre capa.",
@@ -494,8 +498,8 @@ const SINONIMOS = {
   // pack
   pack: "pack", "valquiria pack": "pack", empaque: "pack",
   empaques: "pack", termoformado: "pack", blister: "pack",
-  // lux
-  lux: "lux", "valquiria lux": "lux", iluminacion: "lux",
+  // lux — Valquiria Llum (nombre vigente) y Valquiria Lux (nombre anterior)
+  llum: "lux", "valquiria llum": "lux", lux: "lux", "valquiria lux": "lux", iluminacion: "lux",
   "iluminación": "lux", lamparas: "lux", "lámparas": "lux",
   // ia
   ia: "ia", "valquiria ia": "ia", ai: "ia",
@@ -536,6 +540,24 @@ function normalizarClave(texto) {
     if (SINONIMOS[token]) return SINONIMOS[token];
   }
   return null;
+}
+
+const RUTAS_DIVISION = { dental: "/dental", "3d": "/3d", pack: "/pack", ia: "/ia", lux: "/llum" };
+
+function destinoNavegacionDivision(texto) {
+  if (typeof texto !== "string") return null;
+  const frase = texto.trim().normalize("NFC").toLowerCase();
+  const orden = frase.match(/^¿?\s*(?:ll[ée]vame a|quiero (?:visitar|ir a|abrir)|abre|puedes abrir|ir a)\s+(?:la p[áa]gina de\s+)?(.+?)\s*[.!?]?$/u);
+  if (!orden) return null;
+  // El nombre completo debe coincidir. La búsqueda por tokens usada para
+  // responder preguntas no autoriza una acción de navegación.
+  const [, destino, antes] = orden[1].match(/^(.+?)(,\s*antes valquiria lux)?$/u);
+  const ruta = destino.match(/^\/([a-z0-9]+)\/?$/);
+  const nombre = destino.match(/^(?:valquiria\s+)?([a-z0-9]+)$/);
+  const alias = ruta?.[1] ?? nombre?.[1];
+  const clave = alias === "llum" ? "lux" : alias;
+  if (!Object.hasOwn(RUTAS_DIVISION, clave) || (antes && clave !== "lux")) return null;
+  return { clave, ruta: RUTAS_DIVISION[clave] };
 }
 
 // ----------------------------------------------------------------------------
@@ -612,6 +634,7 @@ module.exports = {
   DIVISIONES,
   PROCESOS,
   consultarConocimiento,
+  destinoNavegacionDivision,
   resumenDivisionesParaPrompt,
   normalizarClave
 };

@@ -192,8 +192,7 @@ function validarYNormalizarItems(items) {
     const cantidadNum = item.cantidad;
     if (
       typeof cantidadNum !== "number" ||
-      !Number.isFinite(cantidadNum) ||
-      !Number.isInteger(cantidadNum) ||
+      !Number.isSafeInteger(cantidadNum) ||
       cantidadNum <= 0
     ) {
       throw new Error(
@@ -202,7 +201,8 @@ function validarYNormalizarItems(items) {
         `Debe ser un entero positivo.`
       );
     }
-    if (cantidadNum > CANTIDAD_MAXIMA_POR_LINEA) {
+    const total = (consolidado.get(sku) || 0) + cantidadNum;
+    if (total > CANTIDAD_MAXIMA_POR_LINEA) {
       throw new Error(
         `El item con SKU "${sku}" excede la cantidad máxima permitida ` +
         `(${CANTIDAD_MAXIMA_POR_LINEA}). Para pedidos mayores, ofrece ` +
@@ -210,7 +210,7 @@ function validarYNormalizarItems(items) {
       );
     }
 
-    consolidado.set(sku, (consolidado.get(sku) || 0) + cantidadNum);
+    consolidado.set(sku, total);
   }
 
   return Array.from(consolidado.entries()).map(([sku, cantidad]) => ({
@@ -494,6 +494,12 @@ module.exports = {
   buscarProductos,
   listarCatalogo,
   CANTIDAD_MAXIMA_POR_LINEA,
+  // Lo lee scripts/generar-catalogo.js para que /catalogo/ prometa el mismo
+  // umbral que cobra el servidor (antes la home decía $999 y se cobraba $1,000).
+  ENVIO_GRATIS_DESDE_CENTAVOS,
+  COSTO_ENVIO_CENTAVOS,
+  PRECIOS_LLEVAN_IVA,
+  IVA_TASA,
   // Exportados para tests:
   centavosAPesos,
   validarYNormalizarItems,
