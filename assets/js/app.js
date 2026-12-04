@@ -60,6 +60,7 @@ import { crearHilo } from './hilo-asesor.js?v=76';
 /* Las mismas reglas de identificadores que aplica el servidor (un solo
    archivo para los dos lados); aquí solo se usan las de tarjeta. */
 import './pii-comercial.js?v=76';
+import './valquiria-web-contexto.js';
 const { sinTarjetas } = globalThis.VQPiiComercial;
 /* Catálogo público GENERADO desde productos.json (scripts/generar-catalogo.js)
    y la plantilla única de tarjeta que también escribe el HTML de /catalogo/. */
@@ -1766,6 +1767,7 @@ const Asesor = {
   abierto: false,
   saludado: false,
   modoLocal: false,
+  contextoWeb: false,
 
   /* ── Memoria del hilo ───────────────────────────────────────────────────
      El historial vivía SOLO en RAM. Bastaba con recargar —o con irse a pagar,
@@ -1882,13 +1884,14 @@ const Asesor = {
     this.burbuja('bot',
       '<p>Soy el <strong>Asesor Valquiria</strong>. Puedo armarte el pedido completo ' +
       '—lo cotizo, lo pongo en tu carrito y te paso el link de pago— y también ' +
-      'resolver dudas: de nuestros modelos, de impresión 3D o de un proyecto de IA ' +
-      'para tu empresa.</p>');
+      'orientarte en Dental, impresión 3D, Pack, Llum y Valquiria IA, ' +
+      'incluido el desarrollo de páginas y soluciones digitales con Valquiria Web.</p>');
     this.sugerencias([
       'Quiero 2 kits de endodoncia',
       '¿Qué tienen para pulpotomía?',
       'Algo compatible con tipodonto Nissin',
-      'Quiero automatizar mi negocio con IA'
+      'Quiero automatizar mi negocio con IA',
+      'Quiero una página web para mi negocio.'
     ]);
   },
 
@@ -1999,6 +2002,7 @@ const Asesor = {
         /* En la SPA las divisiones son vistas de hash; fuera de ella, y para
            la tienda siempre, el destino es la URL limpia. Solo rutas propias. */
         const r = String(a.ruta || '');
+        if (r === '/ia/web/') return `<a class="chat-act sec" href="/ia/web/">${esc(a.texto || 'Valquiria Web')}</a>`;
         if (!RUTAS[r]) return '';
         const destino = (PAGINA !== 'spa' || r === '/catalogo') ? URL_LIMPIA[r] : '#' + r;
         return `<a class="chat-act sec" href="${esc(destino)}">${esc(a.texto || 'Abrir')}</a>`;
@@ -2202,7 +2206,8 @@ const Asesor = {
     // Se captura antes del primer await: pedirAlServidor serializa el mismo
     // carrito sin que una edición manual pueda intercalarse entre ambos.
     const carritoSolicitado = Carrito.capturar();
-    if (!this.modoLocal) {
+    const consultaWeb = globalThis.VQWebContexto.separar(texto, this.contextoWeb);
+    if (!this.modoLocal || consultaWeb) {
       try { data = await this.pedirAlServidor(carritoSolicitado.items); }
       catch (e) {
         if (e.pasajero) {
@@ -2222,13 +2227,26 @@ const Asesor = {
             : (e.mensajeUsuario || '');
         } else {
           console.warn('[asesor] backend no disponible, paso a modo local:', e.message);
-          this.modoLocal = true;
+          if (!consultaWeb) this.modoLocal = true;
         }
       }
     }
     if (!vigenteCarrito(carritoSolicitado)) {
       data = respuestaCarritoObsoleto();
       avisoServidor = '';
+    } else if (!data && consultaWeb) {
+      data = {
+        reply: 'Puedes hablar con un especialista de Valquiria Web para recibir orientación y solicitar una propuesta.',
+        acciones: [{ tipo: 'ir', ruta: '/ia/web/', texto: 'Ver Valquiria Web' }, {
+          tipo: 'whatsapp', rotulo: 'Hablar por WhatsApp',
+          texto: 'Hola, me interesa Valquiria Web. Me gustaría conversar sobre una propuesta.'
+        }]
+      };
+      if (consultaWeb.resto) {
+        const otra = await this.responderLocal(consultaWeb.resto, carritoSolicitado.revision);
+        data = { ...otra, reply: data.reply + '\n\n' + otra.reply,
+          acciones: [...data.acciones, ...(otra.acciones || [])] };
+      }
     } else if (!data) {
       data = await this.responderLocal(texto, carritoSolicitado.revision);
     } else {
@@ -2249,6 +2267,7 @@ const Asesor = {
 
     this.burbuja('bot', md(data.reply));
     this.hilo.bot(data.reply);
+    this.contextoWeb = Boolean(consultaWeb);
     /* `recordar` recorta por turnos Y por caracteres, y deja el hilo escrito.
        Antes solo se recortaba por turnos y no se escribía en ningún sitio. */
     this.recordar();
@@ -2276,7 +2295,8 @@ const Asesor = {
     const ctrl = new AbortController();
     const reloj = setTimeout(() => ctrl.abort(), CFG.timeoutMs);
     try {
-      const r = await fetch(CFG.backend + '/api/chat', {
+      const contexto = this.contextoWeb ? '?contexto=valquiria-web' : '';
+      const r = await fetch(CFG.backend + '/api/chat' + contexto, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         /* Solo el hilo del modelo, que ya se saneó al escribirse: nada de
            aquí depende de los datos que el comprador tenga en este momento.
@@ -2793,11 +2813,30 @@ async function arrancar() {
   arrancarPortada(entrada);
 }
 
+function prepararDemoWeb(entrada) {
+  const preguntas = {
+    demo: '', precio: '¿Cuánto cuesta una página web para mi negocio?',
+    recomendacion: '¿Qué paquete me recomiendas?',
+    asistente: '¿Puedo tener un asistente inteligente como tú?',
+    mantenimiento: '¿Cuánto cuesta mantener mi página?',
+    comparacion: '¿Qué diferencia hay entre Corporate y Enterprise?',
+    consultorio: 'Tengo un consultorio dental, ¿qué me recomiendas?',
+    catalogo: 'Quiero un catálogo digital.',
+    contratar: '¿Cómo puedo contratar?'
+  };
+  if (!Object.hasOwn(preguntas, entrada)) return;
+  Asesor.contextoWeb = true;
+  if (preguntas[entrada]) $('#asesor-in').value = preguntas[entrada];
+}
+
 function arrancarPortada(entrada) {
   montarRielPortada();
   const irA = '/' + (entrada.get('ir') || '');
   if (!RUTAS[hashPartido().ruta] && irA !== '/' && RUTAS[irA]) location.hash = '#' + irA;
-  if (entrada.get('asesor') === '1') Asesor.abrir();
+  if (entrada.get('asesor') === '1') {
+    prepararDemoWeb(entrada.get('web'));
+    Asesor.abrir();
+  }
 
   $('#pre').classList.add('gone');
   // Los botones de portada también quedan visibles con una escena pendiente.

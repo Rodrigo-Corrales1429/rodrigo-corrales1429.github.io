@@ -61,10 +61,15 @@ async function close(server) {
   await closed;
 }
 
-async function startHarness() {
+async function startHarness({ web = {}, postgres = null } = {}) {
   const providerCalls = [];
+  let proveedorCaído = false;
   const provider = http.createServer(async (req, res) => {
     try {
+      if (proveedorCaído) {
+        res.writeHead(503).end();
+        return;
+      }
       if (req.method !== "POST" || !req.url.includes(":generateContent")) {
         throw new Error("Ruta inesperada al proveedor simulado");
       }
@@ -145,7 +150,13 @@ async function startHarness() {
       cwd: temporaryCwd,
       // No heredar credenciales, DB, webhooks, almacenamiento ni proveedores.
       env: {
-        NODE_ENV: "development",
+        NODE_ENV: postgres ? "test" : "development",
+        ...(postgres ? {
+          TEST_DATABASE_URL: postgres, VALQUIRIA_WEB_DATABASE_URL: postgres, DATABASE_TLS: "disable",
+          LEADS_TOKEN: "e2e-admin-sintetico-para-pruebas", VALQUIRIA_WEB_FORMULARIO_ACTIVO: "1"
+        } : {}),
+        ...(web.activa === false ? { VALQUIRIA_WEB_CAMPANA_ACTIVA: "0" } : {}),
+        ...(web.capacidad !== undefined ? { VALQUIRIA_WEB_CAPACIDAD: String(web.capacidad) } : {}),
         PORT: "0",
         GEMINI_API_KEY: "e2e-placeholder-not-a-credential",
         GEMINI_BASE_URL: providerUrl,
@@ -174,11 +185,12 @@ async function startHarness() {
     const fetchBackend = (route, url) => route.fetch({
       url: `${backendUrl}${url.pathname}${url.search}`,
       // El proxy de pruebas usa el origen loopback HTTP ya admitido por el servidor.
-      headers: { ...route.request().headers(), origin: BACKEND_TEST_ORIGIN },
+      headers: { ...route.request().headers(), origin: postgres ? "https://valquiriainc.com" : BACKEND_TEST_ORIGIN },
       maxRedirects: 0,
       timeout: 10_000
     });
-    return { siteUrl, backendUrl, providerUrl, fetchBackend, providerCalls, stop };
+    return { siteUrl, backendUrl, providerUrl, fetchBackend, providerCalls, stop,
+      interrumpirProveedor: () => { proveedorCaído = true; } };
   } catch (error) {
     await stop();
     throw error;

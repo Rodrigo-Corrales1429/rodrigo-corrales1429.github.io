@@ -186,7 +186,14 @@ function createRuntime() {
     persistencia: { ...state, paid_unallocated_count: money.paid_unallocated_count,
       pool_total: pool.totalCount, pool_idle: pool.idleCount, pool_waiting: pool.waitingCount } };
   }
+  async function conLeadsWeb(operación, datos) {
+    await ready();
+    const prospectos = require("./valquiria-web-prospectos");
+    return prospectos[operación](pool, datos);
+  }
   return { MESSAGE, UNCERTAIN_MESSAGE, ready, inventory, prepare, recoverCheckout, reconcile, read, publicOrder, admin, state,
+    guardarProspectoWeb: lead => conLeadsWeb("guardar", lead),
+    listarProspectosWeb: () => conLeadsWeb("listar"),
     claimPreference: (id, options) => domain.claimPreference(pool, id, options),
     attachPreference: (leased, data) => domain.attachPreference(pool, leased, data),
     failPreference: (leased, definitive) => domain.failPreference(pool, leased, definitive),

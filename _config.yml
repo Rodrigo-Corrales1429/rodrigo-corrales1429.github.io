@@ -95,6 +95,7 @@ exclude:
   - test-checkout-intento.js
   - test-shipping-brain.js
   - test-verifier-asesor.js
+  - test-valquiria-web.js
 
   # Plantilla de configuración: no lleva valores reales, pero enumera cada
   # variable de entorno que existe. No hace falta publicarla.

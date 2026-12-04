@@ -985,7 +985,7 @@ async function cotizarEnvio(p = {}, dependencias = {}) {
         ? `Envío recomendado con ${opcion.paqueteria}, ${opcion.servicio}, ` +
           `a ${destino.estado} (CP ${destino.cp}): ${opcion.costo}. ${opcion.texto}.` +
           (fuente === "referencia"
-            ? " Tarifa de referencia; la guía definitiva se confirma al generar el envío."
+            ? " Estimación de referencia; la guía definitiva se confirma al generar el envío."
             : ` Cotización en vivo vía ${fuente}; es el precio total de envío de Valquiria.`)
         : "No hay servicio disponible a ese código postal.",
     aviso_para_el_asesor:

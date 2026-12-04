@@ -1033,3 +1033,12 @@ footer{
 }
 .gr-desglose strong{color:var(--gold-lit); font-weight:500}
 .gr-desglose p+p{margin-top:8px}
+
+.hub-web-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--gold-lit);
+  text-underline-offset: .25em;
+}
+.hub-web-link:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }

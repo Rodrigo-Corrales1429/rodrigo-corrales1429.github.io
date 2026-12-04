@@ -66,6 +66,10 @@ const almacen = require("./almacen.js");
 const MODO_PERSISTENCIA = process.env.DATABASE_URL && process.env.PERSISTENCIA === "legacy" ? "invalid" :
   process.env.PERSISTENCIA || (process.env.DATABASE_URL ? "postgres" : "legacy");
 const COMERCIO = MODO_PERSISTENCIA === "legacy" ? null : require("./services/postgres-runtime").createRuntime();
+const { oferta: ofertaWeb } = require("./services/valquiria-web");
+const { presentarOferta, render: renderWeb, csp: cspWeb } = require("./services/valquiria-web-html");
+const prospectosWeb = require("./services/valquiria-web-prospectos");
+const { separarTurno, respuestaWeb } = require("./services/valquiria-web-asesor");
 const { crearIdentidad, duenoDeReserva } = require("./identidad.js");
 const { minimizar: minimizarPii, contactoEscrito } = require("./assets/js/pii-comercial.js");
 const {
@@ -1174,12 +1178,71 @@ app.get("/health", (req, res) => {
   res.json({ ok: true });
 });
 
-app.post("/api/chat", limitarTasa, async (req, res) => {
+const limitarProspectosWeb = crearLimitador({
+  nombre: "prospectos-web", max: 8, maxDiario: 24,
+  mensaje: "Espera un momento antes de reenviar tu solicitud. También puedes escribir por WhatsApp."
+});
+let bandejaWebDedicada;
+if (process.env.VALQUIRIA_WEB_DATABASE_URL) {
+  try { bandejaWebDedicada = prospectosWeb.abrirBandeja(process.env.VALQUIRIA_WEB_DATABASE_URL); }
+  catch { console.error("[prospectos-web] configuración de bandeja inválida"); }
+}
+const bandejaWeb = process.env.VALQUIRIA_WEB_DATABASE_URL ? bandejaWebDedicada :
+  (MODO_PERSISTENCIA === "postgres" && COMERCIO?.state.configuration_valid ? COMERCIO : null);
+const formularioWebDisponible = () =>
+  process.env.VALQUIRIA_WEB_FORMULARIO_ACTIVO === "1" && Boolean(bandejaWeb) && tokenAdminUsable();
+
+// Respuesta útil para un proxy del sitio que enrute únicamente la URL canónica.
+app.get("/ia/web/", (req, res) => {
+  res.set("Content-Security-Policy", cspWeb + "; frame-ancestors 'none'");
+  res.type("html").send(renderWeb(ofertaWeb(), formularioWebDisponible(), process.env.VALQUIRIA_WEB_PROXY === "1"));
+});
+
+app.get("/api/valquiria-web/oferta", limitarPulso, (req, res) => {
+  res.json(presentarOferta(ofertaWeb(), formularioWebDisponible()));
+});
+
+app.post("/api/valquiria-web/prospectos", limitarProspectosWeb, async (req, res) => {
+  if (!ORIGENES_PERMITIDOS.has(req.get("origin"))) return res.status(403).json({ error: "Origen no permitido." });
+  if (!req.is("application/json")) return res.status(415).json({ error: "Formato de solicitud no permitido." });
+  const lead = prospectosWeb.validar(req.body);
+  if (lead.error) return res.status(400).json(lead);
+  if (!formularioWebDisponible()) return res.status(503).json({ error: "El formulario no está disponible. Escríbenos por WhatsApp." });
   try {
+    const resultado = await bandejaWeb.guardarProspectoWeb(lead);
+    if (resultado.conflicto) return res.status(409).json({ error: "Los datos del envío cambiaron. Revisa tu solicitud e inténtalo de nuevo." });
+    return res.status(resultado.creado ? 201 : 200).json({ ok: true, folio: lead.id });
+  } catch {
+    console.error("[prospectos-web] persistencia no disponible");
+    return res.status(503).json({ error: "No pudimos confirmar la recepción. Reintenta o escríbenos por WhatsApp." });
+  }
+});
+
+app.post("/api/chat", limitarTasa, async (req, res) => {
+  let respuestaServicioWeb;
+  function responderWebParcial() {
+    return res.json({ ...respuestaServicioWeb,
+      reply: respuestaServicioWeb.reply + "\n\nLa otra parte de tu consulta sigue pendiente. Puedes retomarla en el Asesor o comentarla con un especialista." });
+  }
+  try {
+    let crudo;
+    try {
+      crudo = limpiarHistorial(validarHistorial(req.body?.messages));
+    } catch (e) {
+      return res.status(400).json({ error: e.message });
+    }
+    const consultaWeb = separarTurno(crudo, req.query.contexto);
+    if (consultaWeb) {
+      respuestaServicioWeb = respuestaWeb(consultaWeb.web, consultaWeb.anterior);
+      if (!consultaWeb.resto) return res.json(respuestaServicioWeb);
+      consultaWeb.actual.parts = [{ text: consultaWeb.resto }];
+    }
+
     if (
       !process.env.GEMINI_API_KEY ||
       process.env.GEMINI_API_KEY === "tu_api_key_aqui"
     ) {
+      if (respuestaServicioWeb) return responderWebParcial();
       return res.status(500).json({
         error:
           "La API Key de Gemini no está configurada en el servidor. " +
@@ -1201,6 +1264,7 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
         });
       }
       console.warn(`[/api/chat] tope global de IA (${presupuesto.agotadoDia ? "día" : "minuto"})`);
+      if (respuestaServicioWeb) return responderWebParcial();
       return res.status(429).json({
         error:
           "El Asesor está atendiendo a mucha gente en este momento. Te respondo " +
@@ -1211,12 +1275,6 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
       });
     }
 
-    let crudo;
-    try {
-      crudo = limpiarHistorial(validarHistorial(req.body?.messages));
-    } catch (e) {
-      return res.status(400).json({ error: e.message });
-    }
     /* Al modelo —y a los avisos de abajo— solo llega la versión minimizada.
        El contacto que la persona escribió se queda en el servidor, para
        completar un registro de interés sin pasar por el modelo. */
@@ -1230,7 +1288,9 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
     const leadsDeEstaConversacion = new Map();
     const resultado = await correrConversacion(
       historial,
-      contextoCarrito(carrito),
+      contextoCarrito(carrito) + (respuestaServicioWeb
+        ? "\nLa consulta de Valquiria Web ya se atiende por separado. Resuelve las demás solicitudes; omite precios y condiciones de servicios web."
+        : ""),
       carrito,
       { contactoRetenido, leads: leadsDeEstaConversacion }
     );
@@ -1276,6 +1336,11 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
       console.error("[avisos] no se pudo registrar el turno");
     }
 
+    if (respuestaServicioWeb) {
+      resultado.reply = respuestaServicioWeb.reply + "\n\n" + resultado.reply;
+      resultado.acciones.push(...respuestaServicioWeb.acciones);
+      resultado.meta.herramientas.push(...respuestaServicioWeb.meta.herramientas);
+    }
     return res.json(resultado);
   } catch (error) {
     const f = traducirFalloProveedor(error);
@@ -1288,6 +1353,7 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
     } else {
       console.error(`[/api/chat] tipo=${f.etiqueta} http=${f.http}`);
     }
+    if (respuestaServicioWeb) return responderWebParcial();
     return res.status(f.http).json({ error: f.mensaje, motivo: f.etiqueta });
   }
 });
@@ -2540,6 +2606,16 @@ app.post("/api/admin/sesion", limitarAdmin, (req, res) => {
   res.json({ ok: true, ...emitirSesionAdmin() });
 });
 
+app.get("/api/admin/prospectos-web", limitarAdmin, async (req, res) => {
+  if (!exigirAdmin(req, res)) return;
+  if (!bandejaWeb) return res.json({ ok: true, prospectos: [] });
+  try {
+    return res.json({ ok: true, etiqueta: prospectosWeb.etiqueta, prospectos: await bandejaWeb.listarProspectosWeb() });
+  } catch {
+    return res.status(503).json({ error: "No se pudieron consultar los prospectos web." });
+  }
+});
+
 app.get("/api/admin/resumen", limitarAdmin, async (req, res) => {
   if (!exigirAdmin(req, res)) return;
   let sql;
@@ -2852,6 +2928,7 @@ function cerrarLimpio(senal) {
   if (almacen.detener()) console.log("[shutdown] Instantánea guardada.");
   servidor.close(async () => {
     if (COMERCIO) await COMERCIO.close().catch(() => {});
+    if (bandejaWebDedicada) await bandejaWebDedicada.close().catch(() => {});
     console.log("[shutdown] Servidor cerrado correctamente.");
     process.exit(0);
   });

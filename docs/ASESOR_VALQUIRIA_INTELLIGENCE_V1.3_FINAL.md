@@ -61,7 +61,8 @@ Web 2.0, Fase 1.5: remediación local del ciclo de vida de checkout, recuperaci�
 Web 2.0, cierre de Fase 1 y Valquiria Llum: la revisión independiente aprobó técnicamente con condiciones de lanzamiento. El alias /lux/ conserva Unicode conforme a la portada y el Asesor ofrece una acción estructurada hacia /llum/ al solicitarla explícitamente. Pasaron 522 comprobaciones Node, 212 escenarios Chromium/WebKit y el artefacto Pages validado. Evidencia en docs/WEB_2_0_FASE_1_CIERRE.md
 Siguiente objetivo: autorización explícita del propietario para el commit local de cierre. Siguen pendientes G1, G2, F7, F8, paridad con Render, conciliación de pagos ambiguos y BFCache real de WebKit. El cutover sigue pendiente de aprobación operativa. Fase 0 no se declara completada y leads SQL siguen diferidos
 Bloqueadores conocidos: configurar y verificar roles/TLS/secretos/stock/canales/backup-restore en producción; aprobar retención y cutover legacy. Preferencias inciertas requieren conciliación manual; proveedores reales pendientes de smoke autorizado. No se habilitó infraestructura ni se contactó producción
-Actualizado: 28-nov-2026
+Valquiria Web, 4-dic-2026: implementación local de la landing, política comercial temporal, rama consultiva determinista y bandeja de prospectos. Sesión pausada por el propietario. Evidencia, límites de verificación y procedimiento para retomar en docs/VALQUIRIA_WEB_CHECKPOINT.md. Despliegue y dictamen pendientes.
+Actualizado: 4-dic-2026
 
 *Derivado posible a futuro: generar desde este archivo un `VALQUIRIA_CONTEXT_SHORT.md` de 10-15 KB para tareas pequeñas; este documento sigue siendo siempre la fuente canónica completa.*
 

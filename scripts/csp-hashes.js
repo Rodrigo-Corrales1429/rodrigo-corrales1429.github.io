@@ -42,6 +42,7 @@ const PAGINAS = [
   "index.html",
   "dental/index.html",
   "ia/index.html",
+  "ia/web/index.html",
   "3d/index.html",
   "pack/index.html",
   "llum/index.html",

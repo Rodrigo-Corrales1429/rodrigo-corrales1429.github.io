@@ -11,7 +11,7 @@
 <!-- El panel SÍ necesita hablar con el backend, y en local con el puerto de
      desarrollo: es la única página del sitio que se prueba contra un servidor
      propio. Todo lo demás queda cerrado. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; script-src 'self' 'sha256-yV+X/582stvmonONrYA6OAwmSt5Thf89Bvvjj2vGbk0='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tile.openstreetmap.org; connect-src 'self' https://rodrigo-corrales1429-github-io.onrender.com http://localhost:3000 http://127.0.0.1:3000 https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tile.openstreetmap.org">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none'; script-src 'self' 'sha256-5K6u0iQDUt8/zFYBPvDsnzGOl6sEMRAPy1hV0tUbhw8='; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tile.openstreetmap.org; connect-src 'self' https://rodrigo-corrales1429-github-io.onrender.com http://localhost:3000 http://127.0.0.1:3000 https://server.arcgisonline.com https://*.basemaps.cartocdn.com https://tile.openstreetmap.org">
 <link rel="icon" href="/favicon.ico">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -205,6 +205,15 @@ td.num{text-align:right;font-family:"IBM Plex Mono",monospace;white-space:nowrap
     <thead><tr><th>Folio</th><th>División</th><th>Contacto</th><th>Urgencia</th><th>Qué necesita</th><th>Cuándo</th></tr></thead>
     <tbody></tbody></table></div>
   <p class="vacio oculto" id="sin-leads">Ningún interés registrado en esta sesión del servidor.</p>
+
+  <h2>Valquiria Web</h2>
+  <p class="sub">Solicitudes recibidas desde el formulario comercial.</p>
+  <button class="sutil" id="btn-prospectos-web">Consultar prospectos web</button>
+  <p id="estado-prospectos-web" role="status"></p>
+  <div class="tabla-caja oculto" id="prospectos-web">
+    <table><thead><tr><th>Folio</th><th>Negocio</th><th>Contacto</th><th>Paquete</th><th>Proyecto</th><th>Recibido</th></tr></thead>
+    <tbody></tbody></table>
+  </div>
 
   <h2>Lo que preguntan</h2>
   <p class="sub">Las últimas preguntas al Asesor. Es la mejor lista de ideas de producto que vas a tener.</p>
@@ -418,6 +427,34 @@ td.num{text-align:right;font-family:"IBM Plex Mono",monospace;white-space:nowrap
       <td class="mono">${esc(cuando(l.fecha))}</td>
     </tr>`).join("");
   }
+
+  $("#btn-prospectos-web").addEventListener("click", async () => {
+    const botón = $("#btn-prospectos-web");
+    const estado = $("#estado-prospectos-web");
+    const contenedor = $("#prospectos-web");
+    const filas = contenedor.querySelector("tbody");
+    botón.disabled = true;
+    estado.textContent = "Consultando prospectos…";
+    try {
+      const { prospectos } = await api("/api/admin/prospectos-web");
+      filas.innerHTML = prospectos.map(p => `<tr>
+        <td class="mono">${esc(p.id)}</td>
+        <td>${esc(p.negocio)}<br>${esc(p.giro)}</td>
+        <td>${esc(p.contact_name)}<br>${esc(p.contact_email || p.contact_phone || "—")}</td>
+        <td>${esc(p.paquete)}</td>
+        <td>${esc(p.descripcion)}</td>
+        <td class="mono">${esc(cuando(p.created_at))}</td>
+      </tr>`).join("");
+      contenedor.classList.toggle("oculto", prospectos.length === 0);
+      estado.textContent = prospectos.length ? `Prospectos mostrados · ${prospectos.length}` : "No hay solicitudes web registradas.";
+    } catch {
+      filas.replaceChildren();
+      contenedor.classList.add("oculto");
+      estado.textContent = "No se pudo consultar la bandeja de Valquiria Web.";
+    } finally {
+      botón.disabled = false;
+    }
+  });
 
   function pintarPreguntas(actividad) {
     const qs = actividad.filter(e => e.tipo === "pregunta").slice(0, 25);

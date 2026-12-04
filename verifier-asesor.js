@@ -349,6 +349,13 @@ function resolverSalidaAsesor({ texto, evidenciasMutacion, resultadosHerramienta
   const limpio = typeof texto === "string" ? texto.trim() : "";
   const evidencias = Array.isArray(evidenciasMutacion) ? evidenciasMutacion : [];
   const turno = resumirEvidenciasTurno(evidencias);
+  const herramientas = Array.isArray(resultadosHerramientas) ? resultadosHerramientas : [];
+  const envío = herramientas.findLast(r => r?.nombre === "cotizar_envio" && r.resultado?.ok)?.resultado;
+  // Una respuesta dedicada a envío puede salir directamente de la cotización.
+  // En turnos combinados se conserva la composición con los demás resultados.
+  if (envío?.resumen && herramientas.every(r => r.nombre === "cotizar_envio")) {
+    return { texto: envío.resumen, reescrita: true, motivo: "tarifa-de-envio-verificada" };
+  }
 
   if (!limpio) {
     return {
