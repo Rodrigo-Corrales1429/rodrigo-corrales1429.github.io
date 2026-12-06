@@ -12,6 +12,13 @@ const { resolverSalidaAsesor } = require("./verifier-asesor");
 const enCampaña = oferta({ ahora: new Date("2026-12-04T12:00:00Z"), env: {} });
 const historial = (...mensajes) => mensajes.map(text => ({ role: "user", parts: [{ text }] }));
 
+test("Eval reproducible de conversaciones comerciales y continuidad", () => {
+  const { evaluar } = require("./scripts/evaluar-intelligence-2");
+  const resultado = evaluar();
+  assert.ok(resultado.conversaciones >= 100);
+  assert.deepEqual(resultado.errores, []);
+});
+
 test("Vigencia y límites del calendario en Ciudad de México", () => {
   const vigente = (cuando, env = {}) => oferta({ ahora: new Date(cuando), env }).activa;
   assert.equal(vigente("2026-12-01T05:59:59.999Z"), false);

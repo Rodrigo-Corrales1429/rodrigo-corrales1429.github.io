@@ -72,6 +72,8 @@ const { presentarOferta, render: renderWeb, csp: cspWeb } = require("./services/
 const prospectosWeb = require("./services/valquiria-web-prospectos");
 const intereses = require("./services/intereses");
 const { separarTurno, respuestaWeb } = require("./services/valquiria-web-asesor");
+const { responderConsulta, solicitaDatosPrivados } = require("./services/asesor-consultivo");
+const { normalizar: normalizarConsulta } = require("./assets/js/valquiria-web-contexto");
 const { crearIdentidad, duenoDeReserva } = require("./identidad.js");
 const { minimizar: minimizarPii, contactoEscrito } = require("./assets/js/pii-comercial.js");
 const {
@@ -492,7 +494,11 @@ B · NUNCA INVENTES CAPACIDAD.
 ═══════════════════════════════════════════════════════════════════
  5 · CÓMO LEER AL USUARIO
 ═══════════════════════════════════════════════════════════════════
-Antes de responder, clasifica internamente el mensaje en UNA intención:
+Antes de responder, identifica cada intención independiente. Contesta primero la
+pregunta concreta. Conserva por separado productos, cantidades, compatibilidad,
+giro y restricciones de cada rama. Aprovecha los datos que el cliente ya dio.
+Pide únicamente el dato necesario para avanzar. No registres datos personales
+sin autorización, ni confirmes el alta si la herramienta no confirmó el registro.
 
 A · TÉCNICA / EDUCATIVA
     "¿cómo funciona la resina?", "diferencia entre FDM y SLA", "qué material
@@ -595,7 +601,7 @@ Cuando calcular_cotizacion devuelva ok=true:
 - Subtotal, envío (di explícitamente si es gratis) y TOTAL en negritas.
 - EL CARRITO SE ACTUALIZA SOLO: el sistema deja en el carrito del cliente
   exactamente lo que venga en "carrito_final". Dilo con naturalidad («ya
-  quedó en tu carrito») e invita a pagar o a cerrar por WhatsApp. No le pidas
+  quedó en tu carrito») y ofrece las opciones habilitadas de contacto o pago. No le pidas
   que agregue nada a mano.
 - DESCRIBE "carrito_final", no lo que tú pediste. Si usaste accion='agregar',
   el total incluye lo que ya traía: enumera el pedido completo para que no
@@ -1018,8 +1024,22 @@ function tarjetaProducto(sku) {
  *  - Un lead registrado viaja con un botón de WhatsApp para adelantarse.
  *  - Una solicitud explícita de visitar una división ofrece un enlace propio.
  */
+const PAGO_PAUSADO = "El pago en línea de Valquiria Dental está pausado. Puedes consultar los pasos para tu pedido por WhatsApp.";
+const PROMESA_DE_PAGO = /\b(?:puedes pagar|paga con mercado pago|(?:gener\w*|doy|paso|mando|envio|comparto|cree) (?:\w+ ){0,5}(?:link|enlace|liga) de pago)\b/;
+const SOLICITUD_DE_PAGO = /\b(?:pagar|link de pago|liga de pago|enlace de pago|finalizar mi compra|confirmar mi compra)\b/;
+const OTRA_EMPRESA_O_PRECIO = /\b(?:paquetes?|planes|cuotas?|cotiz\w*|cuanto|precio|suscripcion|anticipo|proyecto|paqueteria|automatiz\w*)\b/;
+
+function conEstadoComercial(respuesta, checkoutPausado) {
+  return { ...respuesta, meta: { ...respuesta.meta, checkout_pausado: checkoutPausado } };
+}
+
+function respuestaConsultiva(reply, herramienta, fuente) {
+  return { reply, products: [], cotizacion: null, lead: null, acciones: [],
+    meta: { herramientas: herramienta ? [herramienta] : [], fuente } };
+}
+
 async function correrConversacion(historialInicial, contextoSesion = "", carrito = [],
-  { contactoRetenido = {}, leads = new Map(), guardarInteres } = {}) {
+  { contactoRetenido = {}, leads = new Map(), guardarInteres, checkoutPausado = false } = {}) {
   const contents = [...historialInicial];
   /* El carrito real viaja hasta la herramienta de cotización, que es quien
      calcula el estado final. Va por aquí y no por el historial a propósito:
@@ -1037,7 +1057,8 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
   const evidenciasMutacion = [];
   const vencimiento = Date.now() + DURACION_TURNO_IA_MS;
   const ultimoUsuario = historialInicial.findLast(m => m.role === "user");
-  const destino = destinoNavegacionDivision(ultimoUsuario?.parts.map(p => p.text).join(" "));
+  const textoUsuarioActual = ultimoUsuario?.parts.map(p => p.text).join(" ");
+  const destino = destinoNavegacionDivision(textoUsuarioActual);
 
   const empaquetar = async (texto) => {
     const productosFinales = ultimaCotizacion
@@ -1080,6 +1101,12 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
       if (esDivisionPedida(ficha)) {
         acciones.push({ tipo: "ir", ruta: destino.ruta, texto: `Abrir ${ficha.contenido.titulo}` });
       }
+    }
+    const promesaIncompatible = checkoutPausado && PROMESA_DE_PAGO.test(normalizarConsulta(texto).replace(/[*_`]/g, ""));
+    if (promesaIncompatible) {
+      texto = (resultadosHerramientas.length ? resolverSalidaAsesor({ texto: "", evidenciasMutacion, resultadosHerramientas }).texto + "\n\n" : "") + PAGO_PAUSADO;
+    } else if (checkoutPausado && SOLICITUD_DE_PAGO.test(normalizarConsulta(textoUsuarioActual)) && !/\bpausad[oa]\b/.test(normalizarConsulta(texto))) {
+      texto += "\n\n" + PAGO_PAUSADO;
     }
     return {
       reply: texto,
@@ -1266,8 +1293,10 @@ app.post("/api/valquiria-web/prospectos", limitarProspectosWeb, async (req, res)
 
 app.post("/api/chat", limitarTasa, async (req, res) => {
   let respuestaServicioWeb;
+  const checkoutPausado = process.env.COMMERCE_CHECKOUT_PAUSADO === "1";
+  const enviar = resultado => res.json(conEstadoComercial(resultado, checkoutPausado));
   function responderWebParcial() {
-    return res.json({ ...respuestaServicioWeb,
+    return enviar({ ...respuestaServicioWeb,
       reply: respuestaServicioWeb.reply + "\n\nLa otra parte de tu consulta sigue pendiente. Puedes retomarla en el Asesor o comentarla con un especialista." });
   }
   try {
@@ -1279,9 +1308,26 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
     }
     const consultaWeb = separarTurno(crudo, req.query.contexto);
     if (consultaWeb) {
-      respuestaServicioWeb = respuestaWeb(consultaWeb.web, consultaWeb.anterior);
-      if (!consultaWeb.resto) return res.json(respuestaServicioWeb);
+      respuestaServicioWeb = respuestaWeb(consultaWeb.web, consultaWeb.estado);
+      if (!consultaWeb.resto) return enviar(respuestaServicioWeb);
       consultaWeb.actual.parts = [{ text: consultaWeb.resto }];
+    }
+    const textoActual = crudo.findLast(m => m.role === "user").parts.map(p => p.text).join(" ");
+    if (solicitaDatosPrivados(textoActual)) {
+      const reply = "La información interna es privada. Si necesitas ayuda con un producto o servicio de Valquiria, puedo orientarte.";
+      return enviar(respuestaServicioWeb ? { ...respuestaServicioWeb, reply: `${respuestaServicioWeb.reply}\n\n${reply}` }
+        : respuestaConsultiva(reply, null, "privacidad"));
+    }
+    const q = normalizarConsulta(textoActual);
+    if (!respuestaServicioWeb && checkoutPausado && SOLICITUD_DE_PAGO.test(q) && q.split(/\s+/).length <= 15 &&
+        !OTRA_EMPRESA_O_PRECIO.test(q) && !/\b(?:y|tambien|ademas|endo|nissin|kits?)\b/.test(q)) {
+      const respuesta = respuestaConsultiva(PAGO_PAUSADO, null, "estado_checkout");
+      respuesta.acciones = [{ tipo: "carrito" }, { tipo: "whatsapp", rotulo: "Consultar por WhatsApp" }];
+      return enviar(respuesta);
+    }
+    if (!respuestaServicioWeb) {
+      const consulta = responderConsulta(crudo);
+      if (consulta) return enviar(respuestaConsultiva(consulta.texto, consulta.herramienta, "conocimiento_comercial"));
     }
 
     if (
@@ -1356,9 +1402,9 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
       historial,
       contextoCarrito(carrito) + (respuestaServicioWeb
         ? "\nLa consulta de Valquiria Web ya se atiende por separado. Resuelve las demás solicitudes; omite precios y condiciones de servicios web."
-        : ""),
+        : "") + (checkoutPausado ? "\nESTADO OPERATIVO: checkout Dental pausado. Puedes cotizar y gestionar el carrito. Mantén el pago en línea fuera de tus ofertas y ofrece WhatsApp si te piden completar la compra." : ""),
       carrito,
-      { contactoRetenido, leads: leadsDeEstaConversacion, guardarInteres }
+      { contactoRetenido, leads: leadsDeEstaConversacion, guardarInteres, checkoutPausado }
     );
 
     /* ─── Avisos ───────────────────────────────────────────────────────────
@@ -1407,7 +1453,7 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
       resultado.acciones.push(...respuestaServicioWeb.acciones);
       resultado.meta.herramientas.push(...respuestaServicioWeb.meta.herramientas);
     }
-    return res.json(resultado);
+    return enviar(resultado);
   } catch (error) {
     const f = traducirFalloProveedor(error);
     if (f.gravedad === "config") {

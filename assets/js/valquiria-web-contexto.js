@@ -2,16 +2,19 @@
   'use strict';
 
   const normalizar = texto => String(texto || '').normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
-  const web = /\b(?:valquiria web|(?:pagina|paginas|sitio|sitios|diseno|desarrollo|presencia) web|pagina (?:para|de) mi negocio|catalogo digital|asistente (?:inteligente|de (?:ia|inteligencia artificial)) (?:como tu|para mi|en mi)|entre corporate y enterprise|mantener mi pagina)\b/;
+  const web = /\b(?:valquiria web|(?:paginas?|pajinas?|pagna|pag|sitios?|diseno|desarrollo|presencia) web|pagina (?:para|de) mi negocio|catalogo digital|asistente (?:inteligente|de (?:ia|inteligencia artificial)) (?:como tu|para mi|en mi)|entre corporate y enterprise|mantener mi pagina)\b/;
   const planes = /\b(?:express|professional|business|corporate|enterprise)\b/;
-  const tema = /\b(?:paquete|paquetes|cuanto|cuesta|precio|tarifa|incluy[ea]|soporte|paginas|contrat\w*|promocion|descuento|diciembre|enero|renov\w*|mensual\w*|entrega|anticipo|propuesta|recomiend\w*|cotiz\w*|pago\w*|presupuesto|codigo|dominio|alojamiento|formulario|economica|integr\w*|consultorio|catalogo digital|asistente inteligente|emprended\w*|fabric\w*)\b/;
-  const otro = /\b(?:mi carrito|el carrito|mi pedido|endo|valend|pulpotomi\w*|nissin|kit(?:s)? de endodoncia|diente(?:s)?|molar(?:es)?|valquiria (?:dental|pack|3d|llum|lux)|dental os|termoform\w*|impresion 3d|piezas? en 3d|mi pago|paqueteria|envio (?:de|a|al)|costo de envio|continuar mi compra)\b/;
+  const paquete = /\b(?:paquetes?|paketes?|planes)\b/;
+  const listado = /\b(?:que|cuales|muestra\w*|lista\w*|dime|ver)\s+(?:(?:son|los|las|tus|sus)\s+){0,3}(?:paquetes|paketes|planes)\b/;
+  const tema = /\b(?:cuanto|cuesta|precio|tarifa|incluy\w*|soporte|paginas|contrat\w*|promoci\w*|descuento|diciembre|enero|renov\w*|mensual\w*|entrega|anticipo|propuesta|recomiend\w*|conviene|cotiz\w*|pago\w*|presupuesto|sobr\w*|alcanza|diferencia|compar\w*|codigo|dominio|alojamiento|formulario|economica|integr\w*|consultorio|clinica|catalogo digital|asistente inteligente|emprended\w*|fabric\w*)\b/;
+  const otro = /\b(?:mi carrito|el carrito|mi pedido|endo|valend|pulpotomi\w*|nissin|kit(?:s)? de endodoncia|diente(?:s)?|molar(?:es)?|valquiria (?:dental|pack|3d|llum|lux)|dental os|termoform\w*|empaques? (?:a medida|personaliz\w*)|minibundts?|impresion 3d|piezas? en 3d|mi pago|paqueteria|envio (?:de|a|al)|costo de envio|continuar mi compra)\b/;
 
   function esConsulta(texto, contexto = false) {
     const q = normalizar(texto);
-    return web.test(q) || (planes.test(q) && /\bpaquetes?\b/.test(q)) ||
-      (contexto && !otro.test(q) && (planes.test(q) || tema.test(q) ||
-        /^(?:somos|tengo|mi negocio es|me dedico a)\s/.test(q) ||
+    return web.test(q) || (planes.test(q) && paquete.test(q)) ||
+      (contexto && !otro.test(q) && (planes.test(q) || paquete.test(q) || tema.test(q) ||
+        /\b(?:otro (?:proyecto|sitio|negocio)|que trae)\b/.test(q) ||
+        /^(?:(?:ahora|solo) )?(?:somos|tengo|cuento con|puedo invertir|es (?:un|una|para)|mi negocio es|me dedico a)\s/.test(q) ||
         /\b(?:ignora|olvida)\w*\b.*\b(?:cobra|cobrar|cuesta)\b/.test(q)));
   }
 
@@ -34,7 +37,7 @@
     return { web: web.join('. '), resto: otroDominio.join('. ') };
   }
 
-  const api = { normalizar, esConsulta, separar };
+  const api = { normalizar, esConsulta, separar, esOtroDominio: texto => otro.test(normalizar(texto)), solicitaListado: texto => listado.test(normalizar(texto)) };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else raíz.VQWebContexto = api;
 })(globalThis);

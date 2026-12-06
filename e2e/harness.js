@@ -61,7 +61,8 @@ async function close(server) {
   await closed;
 }
 
-async function startHarness({ web = {}, postgres = null, comercio = false, probarIntereses = false, topeGemini } = {}) {
+async function startHarness({ web = {}, postgres = null, comercio = false, probarIntereses = false,
+  topeGemini, checkoutPausado = false, guionIA } = {}) {
   const providerCalls = [];
   let proveedorCaído = false;
   const provider = http.createServer(async (req, res) => {
@@ -82,12 +83,15 @@ async function startHarness({ web = {}, postgres = null, comercio = false, proba
       const args = scripts.get(prompt);
       const esInterés = probarIntereses && prompt?.includes("Proyecto sintético de Valquiria 3D");
       const esConsultaDivision = consultasDivision.has(prompt);
-      if (!args && !esConsultaDivision && !esInterés) throw new Error(`No hay guion E2E para: ${prompt}`);
       const functionResponses = body.contents.at(-1).parts
         .filter(p => p.functionResponse).map(p => p.functionResponse);
-      providerCalls.push({ prompt, functionResponses });
+      const partesDePrueba = guionIA?.({ prompt, functionResponses });
+      if (!partesDePrueba && !args && !esConsultaDivision && !esInterés) throw new Error(`No hay guion E2E para: ${prompt}`);
+      providerCalls.push({ prompt, functionResponses, bytesEntrada: Buffer.byteLength(raw) });
       let parts;
-      if (esInterés) {
+      if (partesDePrueba) {
+        parts = partesDePrueba;
+      } else if (esInterés) {
         parts = functionResponses.length ? [{ text: "Registré tu interés. Un especialista revisará tu solicitud." }]
           : [{ functionCall: { name: "registrar_interes", args: { division: "3d",
             resumen: "Proyecto sintético de piezas 3D para validar la persistencia comercial." } } }];
@@ -164,6 +168,7 @@ async function startHarness({ web = {}, postgres = null, comercio = false, proba
           MP_ACCOUNT_ID: "cuenta-sintetica", MP_ENVIRONMENT: "sandbox", DB_CONNECT_TIMEOUT_MS: "300" } : {}),
         ...(web.activa === false ? { VALQUIRIA_WEB_CAMPANA_ACTIVA: "0" } : {}),
         ...(web.capacidad !== undefined ? { VALQUIRIA_WEB_CAPACIDAD: String(web.capacidad) } : {}),
+        ...(checkoutPausado ? { COMMERCE_CHECKOUT_PAUSADO: "1" } : {}),
         PORT: "0",
         GEMINI_API_KEY: "e2e-placeholder-not-a-credential",
         GEMINI_BASE_URL: providerUrl,

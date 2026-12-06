@@ -340,6 +340,9 @@ function respuestaContextual(resultadosHerramientas) {
     r?.nombre === "calcular_cotizacion" && r.resultado?.ok === false)?.resultado;
   if (cotizacionFallida) return mensajePublicoErrorCotizacion(cotizacionFallida);
 
+  const estimaciónFallida = resultados.findLast(r => r?.nombre === "estimar_termoformado" && r.resultado?.ok === false);
+  if (estimaciónFallida?.resultado.motivo === "tiraje_requerido") return "¿Cuántos empaques necesitas? Ese tiraje es necesario para estimar el costo.";
+
   return "No pude completar la respuesta en este momento. Tu carrito y el " +
     "contexto se conservan sin cambios; puedes continuar con tu solicitud.";
 }
@@ -367,7 +370,14 @@ function resumenComercial(herramientas, evidencias) {
     const estimación = resultados.get(nombre);
     const total = typeof estimación?.total_estimado === "string" ? estimación.total_estimado : estimación?.total_estimado?.rango;
     if (total) {
-      resúmenes.push(`Estimación preliminar: ${total}. Un especialista confirma el alcance y el importe final.`);
+      const desglose = nombre === "estimar_termoformado" && estimación.desglose;
+      const partes = [`Estimación preliminar: ${total}.`];
+      if (desglose) {
+        partes.push(`Molde: ${desglose.molde}. Lámina y formado: ${desglose.lamina_y_formado}.`);
+        if (desglose.molde_centavos > 0) partes.push(desglose.nota);
+      }
+      partes.push("Un especialista confirma el alcance y el importe final.");
+      resúmenes.push(partes.join(" "));
     }
   }
   const división = resultados.get("consultar_division")?.contenido;

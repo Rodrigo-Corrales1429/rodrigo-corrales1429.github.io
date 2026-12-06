@@ -99,6 +99,7 @@ const STOP_WORDS = new Set([
   "soy", "estoy", "estamos", "ando", "estaba",
   "the", "and", "for", "you", "with"
 ]);
+const TERMINOS_GENERICOS = new Set(["dental", "valquiria", "modelo", "modelos", "producto", "productos", "catalogo", "figura"]);
 
 // ------- HELPERS -------
 
@@ -384,10 +385,10 @@ function productoAFichaCorta(p) {
  *  - Acentos: "pediatria" encuentra "pediatría".
  *  - Stop-words: "hola que tienen para endo" → solo el token "endo" puntúa.
  *
- * Si no hay matches reales, devuelve igualmente el top del catálogo con
- * `coincidencia_exacta: false` para que el bot pueda guiar al usuario.
+ * Por compatibilidad, un llamador puede recibir sugerencias sin coincidencia.
+ * El Asesor pide una aclaración y omite esas fichas.
  */
-function buscarProductos(query) {
+function buscarProductos(query, { sugerirSinCoincidencia = true } = {}) {
   if (typeof query !== "string" || query.trim() === "") {
     return { ok: false, error: "La búsqueda requiere un texto no vacío." };
   }
@@ -397,20 +398,20 @@ function buscarProductos(query) {
   // Tokens significativos: longitud >= 3 y NO sean stop-words.
   const tokens = qNormalizado
     .split(/\s+/)
-    .filter(t => t.length >= 3 && !STOP_WORDS.has(t));
+    .filter(t => t.length >= 3 && !STOP_WORDS.has(t) && (sugerirSinCoincidencia || !TERMINOS_GENERICOS.has(t)));
 
   // Caso A: el query no tenía palabras útiles ("hola", "ayuda")
   // → devolvemos el catálogo completo para que el bot pregunte.
   if (tokens.length === 0) {
-    const top = getCatalogoActivo().slice(0, 5).map(productoAFichaCorta);
+    const top = sugerirSinCoincidencia ? getCatalogoActivo().slice(0, 5).map(productoAFichaCorta) : [];
     return {
       ok: true,
       cantidad_resultados: top.length,
       coincidencia_exacta: false,
-      mensaje_para_asesor:
+      mensaje_para_asesor: sugerirSinCoincidencia ?
         "El usuario no especificó qué busca. Muéstrale opciones y pregúntale " +
         "qué tipo de práctica realiza (endodoncia, pulpotomía, kit completo, " +
-        "compatibilidad con Nissin).",
+        "compatibilidad con Nissin)." : "Pregunta qué producto, práctica o compatibilidad necesita.",
       resultados: top
     };
   }
@@ -420,7 +421,7 @@ function buscarProductos(query) {
     .map(p => {
       const blob = normalizarTexto(
         p.nombre + " " +
-        p.descripcion_corta + " " +
+        (sugerirSinCoincidencia ? p.descripcion_corta + " " : "") +
         p.keywords.join(" ") + " " +
         p.sku
       );
@@ -454,20 +455,20 @@ function buscarProductos(query) {
     })
     .filter(r => r.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+    .slice(0, sugerirSinCoincidencia ? 5 : 3);
 
   if (resultados.length === 0) {
     // Caso C: ningún producto matchó. NO nos rendimos: devolvemos top
     // y le decimos al asesor que guíe.
-    const top = getCatalogoActivo().slice(0, 3).map(productoAFichaCorta);
+    const top = sugerirSinCoincidencia ? getCatalogoActivo().slice(0, 3).map(productoAFichaCorta) : [];
     return {
       ok: true,
       cantidad_resultados: top.length,
       coincidencia_exacta: false,
-      mensaje_para_asesor:
+      mensaje_para_asesor: sugerirSinCoincidencia ?
         `No hubo coincidencias para los términos: ${tokens.join(", ")}. ` +
         `Estos son los productos más populares. Sugiérelos al usuario y ` +
-        `pídele que aclare qué tipo de práctica necesita.`,
+        `pídele que aclare qué tipo de práctica necesita.` : "No encontré ese producto. Pide el modelo o el tipo de práctica.",
       resultados: top
     };
   }

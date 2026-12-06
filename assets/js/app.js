@@ -60,7 +60,7 @@ import { crearHilo } from './hilo-asesor.js?v=76';
 /* Las mismas reglas de identificadores que aplica el servidor (un solo
    archivo para los dos lados); aquí solo se usan las de tarjeta. */
 import './pii-comercial.js?v=76';
-import './valquiria-web-contexto.js';
+import './valquiria-web-contexto.js?v=2';
 const { sinTarjetas } = globalThis.VQPiiComercial;
 /* Catálogo público GENERADO desde productos.json (scripts/generar-catalogo.js)
    y la plantilla única de tarjeta que también escribe el HTML de /catalogo/. */
@@ -1768,6 +1768,7 @@ const Asesor = {
   saludado: false,
   modoLocal: false,
   contextoWeb: false,
+  checkoutPausado: false,
 
   /* ── Memoria del hilo ───────────────────────────────────────────────────
      El historial vivía SOLO en RAM. Bastaba con recargar —o con irse a pagar,
@@ -1882,8 +1883,7 @@ const Asesor = {
 
   saludo() {
     this.burbuja('bot',
-      '<p>Soy el <strong>Asesor Valquiria</strong>. Puedo armarte el pedido completo ' +
-      '—lo cotizo, lo pongo en tu carrito y te paso el link de pago— y también ' +
+      '<p>Soy el <strong>Asesor Valquiria</strong>. Puedo cotizar tu pedido, organizar tu carrito y ' +
       'orientarte en Dental, impresión 3D, Pack, Llum y Valquiria IA, ' +
       'incluido el desarrollo de páginas y soluciones digitales con Valquiria Web.</p>');
     this.sugerencias([
@@ -1983,7 +1983,9 @@ const Asesor = {
 
   /* Botonera de cierre: pagar, WhatsApp, ver carrito. */
   acciones(lista) {
-    if (!lista || !lista.length) return;
+    if (!lista?.length) return;
+    if (this.checkoutPausado) lista = lista.filter(a => a.tipo !== 'pago');
+    if (!lista.length) return;
     const c = document.createElement('div');
     c.className = 'chat-acts';
     c.innerHTML = lista.map(a => {
@@ -2236,7 +2238,7 @@ const Asesor = {
       avisoServidor = '';
     } else if (!data && consultaWeb) {
       data = {
-        reply: 'Puedes hablar con un especialista de Valquiria Web para recibir orientación y solicitar una propuesta.',
+        reply: 'No pude consultar los paquetes y precios vigentes. Para definir el alcance, piensa si necesitas presentar servicios, mostrar productos o atender consultas con IA. Puedes retomar aquí cuando vuelva la conexión o consultar el alcance con Valquiria Web.',
         acciones: [{ tipo: 'ir', ruta: '/ia/web/', texto: 'Ver Valquiria Web' }, {
           tipo: 'whatsapp', rotulo: 'Hablar por WhatsApp',
           texto: 'Hola, me interesa Valquiria Web. Me gustaría conversar sobre una propuesta.'
@@ -2250,6 +2252,7 @@ const Asesor = {
     } else if (!data) {
       data = await this.responderLocal(texto, carritoSolicitado.revision);
     } else {
+      if (typeof data.meta?.checkout_pausado === 'boolean') this.checkoutPausado = data.meta.checkout_pausado;
       const r = await AccionesAsesor.ejecutar(data.acciones, carritoSolicitado.revision);
       if (r?.motivo === 'revision') data = respuestaCarritoObsoleto();
       else if (r && !r.ok) {
@@ -2528,6 +2531,11 @@ const Asesor = {
       const cabecera = envio
         ? 'Cotizado a **CP ' + cpNuevo + '**. Tu pedido queda así:\n\n'
         : 'Tu pedido, punto por punto:\n\n';
+
+      if (this.checkoutPausado) {
+        return { reply: cabecera + desglosePedido() + '\n\nEl pago en línea de Valquiria Dental está pausado. Puedes consultar por WhatsApp.',
+          acciones:[{ tipo:'whatsapp' }, { tipo:'carrito' }] };
+      }
 
       const faltan = Comprador.faltantes();
       if (faltan.length) {

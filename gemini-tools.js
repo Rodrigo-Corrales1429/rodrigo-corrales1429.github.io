@@ -297,7 +297,7 @@ const estimarImpresion3dDeclaration = {
     "resultado SIEMPRE como estimación preliminar: la cifra final la " +
     "confirma un especialista con el archivo STL/STEP en la mano. NO la uses " +
     "para productos del catálogo Dental (esos van con calcular_cotizacion) " +
-    "ni para empaque termoformado (Pack no da precios por chat).",
+    "ni para empaque termoformado (usa estimar_termoformado).",
   parametersJsonSchema: {
     type: "object",
     properties: {
@@ -400,7 +400,7 @@ const estimarTermoformadoDeclaration = {
       },
       tiraje: {
         type: "integer",
-        description: "Piezas de la corrida. Si el usuario no lo sabe, usa 500 y dilo."
+        description: "Cantidad de empaques de la corrida indicada por el cliente. Las piezas que caben en un empaque no son el tiraje. Pregúntalo si falta."
       },
       material: {
         type: "string",
@@ -427,7 +427,7 @@ const estimarTermoformadoDeclaration = {
           "propio molde. Entonces no se cobra molde."
       }
     },
-    required: ["largo_cm", "ancho_cm"]
+    required: ["largo_cm", "ancho_cm", "tiraje"]
   }
 };
 
@@ -1057,7 +1057,7 @@ async function ejecutarHerramienta({ name, args }, ctx = {}) {
         return consultarConocimiento(args?.tema);
 
       case "buscar_productos":
-        return availability(buscarProductos(args?.query));
+        return availability(buscarProductos(args?.query, { sugerirSinCoincidencia: false }));
 
       case "listar_catalogo":
         return availability(listarCatalogo());
@@ -1072,6 +1072,9 @@ async function ejecutarHerramienta({ name, args }, ctx = {}) {
         return estimarImpresion3D(args);
 
       case "estimar_termoformado":
+        if (!Number.isSafeInteger(args?.tiraje) || args.tiraje <= 0) {
+          return { ok: false, motivo: "tiraje_requerido", error: "Indica cuántos empaques necesitas para estimar el tiraje." };
+        }
         return estimarTermoformado(args);
 
       case "cotizar_dental_os":

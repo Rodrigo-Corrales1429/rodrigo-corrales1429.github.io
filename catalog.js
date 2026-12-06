@@ -121,6 +121,7 @@ function cargarCatalogo() {
       imagen: p.imagen,
       keywords: p.keywords,
       descripcion: p.descripcion,
+      resumen_publico: typeof p.publicacion?.corto === "string" ? p.publicacion.corto : null,
       // Versión corta autogenerada para el chat (primeras ~200 chars de descripción)
       descripcion_corta: p.descripcion.split("\n")[0].slice(0, 220)
     };

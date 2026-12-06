@@ -7,6 +7,7 @@
     "start": "node server.js",
     "test": "node scripts/generar-catalogo.js --check && node scripts/generar-valquiria-web.js --check && node --test test-valquiria-web.js && node test-catalogo-canonico.js && node test-carrito-sync.js && node --no-warnings test-checkout-intento.js && node test-quote-engine.js && node test-tools-dispatcher.js && node test-verifier-asesor.js && node test-impresion3d.js && node test-carrito.js && node test-phase-1-5.js && node test-envios-avisos.js && node test-shipping-brain.js && node test-asesor-mostrador.js && node --no-warnings test-blindaje-pago.js && node test-hardening.js && node --no-warnings test-seguridad.js && node test-checkout-legacy.js",
     "test:carrito": "node test-carrito.js",
+    "test:intelligence": "node scripts/evaluar-intelligence-2.js",
     "test:catalogo": "node scripts/generar-catalogo.js --check && node test-catalogo-canonico.js",
     "catalogo:generar": "node scripts/generar-catalogo.js",
     "catalogo:check": "node scripts/generar-catalogo.js --check",
