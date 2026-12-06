@@ -2301,7 +2301,7 @@ const Asesor = {
         /* Solo el hilo del modelo, que ya se saneó al escribirse: nada de
            aquí depende de los datos que el comprador tenga en este momento.
            Los datos de entrega viajan solo a /api/pago. */
-        body: JSON.stringify({ messages: this.hiloRecortado(), carrito: items }),
+        body: JSON.stringify({ messages: this.hiloRecortado(), carrito: items, visitante: Visitante.id() }),
         signal: ctrl.signal
       });
       const j = await r.json();

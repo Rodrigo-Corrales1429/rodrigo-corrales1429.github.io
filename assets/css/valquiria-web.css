@@ -132,7 +132,7 @@ figure figcaption { padding: .65rem 0 .9rem; color: var(--muted); font-size: .87
 .faq summary { min-height: 44px; padding: .75rem 0; cursor: pointer; font-weight: 650; }
 .faq details p { padding-left: 1rem; }
 .footer { border-top: 1px solid #63523d; padding-block: .65rem; }
-.mobile-contact { display: none; }
+.head-inner nav .mobile-contact { display: none; }
 @media (max-width: 62rem) {
   .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plan-tagline, .plan-name { min-height: 0; }
@@ -156,11 +156,7 @@ figure figcaption { padding: .65rem 0 .9rem; color: var(--muted); font-size: .87
   .compare tbody th { width: 100%; grid-column: 1 / -1; background: #eae0cb; }
   .compare td { overflow-wrap: anywhere; }
   .mobile-label { color: #634620; display: block; font-weight: 650; }
-  .footer { padding-bottom: calc(4.5rem + env(safe-area-inset-bottom)); }
-  .mobile-contact { display: block; position: fixed; z-index: 2; bottom: calc(.6rem + env(safe-area-inset-bottom)); right: .65rem; }
-  .mobile-contact a { box-shadow: 0 1px 9px #14141265; }
-  body:has(#prospecto :focus) .mobile-contact { display: none; }
-  html { scroll-padding-bottom: 4.2rem; }
+  .head-inner nav .mobile-contact { display: inline-flex; color: var(--gold); font-weight: 680; }
 }
 @media (max-width: 34rem) {
   .plans, .fields { grid-template-columns: 1fr; }

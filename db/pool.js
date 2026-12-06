@@ -16,7 +16,8 @@ function positiveInteger(value, name, fallback) {
 
 // Pura: valida y devuelve la configuración, sin abrir conexión. Así se prueba la de
 // producción sin que ningún pool pueda nacer con ella dentro de un proceso de pruebas.
-function poolConfig({ url, tls, caFile, poolMax, connectTimeoutMs, statementTimeoutMs, lockTimeoutMs, environment }) {
+function poolConfig({ url, tls, caFile, poolMax, connectTimeoutMs, statementTimeoutMs, lockTimeoutMs, environment,
+  render, renderServiceId, approvedServiceId, renderInternalHost }) {
   if (environment === "test") {
     // En pruebas nunca se toma DATABASE_URL por omisión y solo cabe la base local desechable.
     if (!url) throw new Error("BLOQUEO: en NODE_ENV=test el pool exige la URL de prueba explícita");
@@ -50,10 +51,22 @@ function poolConfig({ url, tls, caFile, poolMax, connectTimeoutMs, statementTime
   }
 
   const mode = tls === undefined ? (environment === "production" ? "verify-full" : "disable") : tls;
-  if (mode !== "verify-full" && mode !== "disable") throw new Error("DATABASE_TLS inválida");
+  const internal = mode === "render-internal";
+  if (!internal && mode !== "verify-full" && mode !== "disable") throw new Error("DATABASE_TLS inválida");
+  if (internal) {
+    // Render sirve un certificado autofirmado sin identidad DNS verificable en su red privada.
+    // El opt-in del operador vincula únicamente este pool al hostname interno exacto aprobado.
+    if (environment !== "production" || render !== "true" || !/^srv-[a-z0-9]+$/.test(renderServiceId || "") ||
+        renderServiceId !== approvedServiceId ||
+        !/^dpg-[a-z0-9]+-[a-z]$/.test(hostname) || hostname !== renderInternalHost ||
+        (parsed.port && parsed.port !== "5432") || parsed.search) {
+      throw new Error("DATABASE_TLS render-internal requiere el destino privado aprobado en Render");
+    }
+    parsed.port = "5432"; // Explicitar el puerto evita que PGPORT redirija este cliente.
+  }
   const loopback = ["localhost", "127.0.0.1", "::1"].includes(hostname.toLowerCase());
   const localDevelopment = loopback && ["development", "test"].includes(environment);
-  if (!localDevelopment && mode !== "verify-full") {
+  if (!localDevelopment && mode === "disable") {
     throw new Error("PostgreSQL requiere TLS verificado para este destino");
   }
   if (mode === "verify-full" && net.isIP(hostname)) {
@@ -63,12 +76,12 @@ function poolConfig({ url, tls, caFile, poolMax, connectTimeoutMs, statementTime
 
   const ssl = mode === "verify-full"
     ? { rejectUnauthorized: true, servername: parsed.hostname, ...(caFile ? { ca: fs.readFileSync(caFile) } : {}) }
-    : false;
+    : internal ? { rejectUnauthorized: false, minVersion: "TLSv1.2" } : false;
 
   return {
-    connectionString: url,
+    connectionString: internal ? parsed.href : url,
     ssl,
-    max: positiveInteger(poolMax, "DB_POOL_MAX", 5),
+    max: positiveInteger(poolMax, "DB_POOL_MAX", 3),
     connectionTimeoutMillis: positiveInteger(connectTimeoutMs, "DB_CONNECT_TIMEOUT_MS", 5000),
     statement_timeout: positiveInteger(statementTimeoutMs, "DB_STATEMENT_TIMEOUT_MS", 15000),
     lock_timeout: positiveInteger(lockTimeoutMs, "DB_LOCK_TIMEOUT_MS", 5000)
@@ -93,7 +106,9 @@ function createPool({
   if (url === undefined && environment !== "test") url = process.env.DATABASE_URL;
 
   const pool = new Pool(poolConfig({
-    url, tls, caFile, poolMax, connectTimeoutMs, statementTimeoutMs, lockTimeoutMs, environment
+    url, tls, caFile, poolMax, connectTimeoutMs, statementTimeoutMs, lockTimeoutMs, environment,
+    render: process.env.RENDER, renderServiceId: process.env.RENDER_SERVICE_ID, approvedServiceId: process.env.DATABASE_RENDER_SERVICE_ID,
+    renderInternalHost: process.env.DATABASE_RENDER_INTERNAL_HOST
   }));
   // Sin listener, una conexión inactiva que PostgreSQL cierra (reinicio, failover,
   // pg_terminate_backend) emite 'error' sin manejar y tumba el proceso entero. El pool

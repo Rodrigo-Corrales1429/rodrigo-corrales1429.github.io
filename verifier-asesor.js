@@ -344,22 +344,82 @@ function respuestaContextual(resultadosHerramientas) {
     "contexto se conservan sin cambios; puedes continuar con tu solicitud.";
 }
 
+function resumenComercial(herramientas, evidencias) {
+  const mutación = respuestaDeterministaMutacion(evidencias);
+  const resúmenes = mutación ? [mutación] : [];
+  const resultados = new Map(herramientas.filter(r => r?.resultado?.ok === true)
+    .map(r => [r.nombre, r.resultado]));
+  const cot = resultados.get("calcular_cotizacion");
+  if (!mutación && cot?.lineas?.length) {
+    resúmenes.push("Cotización de referencia del carrito." + resumenCotizacionAutorizada(cot));
+  }
+  const búsqueda = resultados.get("buscar_productos")?.resultados ?? resultados.get("listar_catalogo")?.productos;
+  if (Array.isArray(búsqueda) && búsqueda.length) {
+    const fichas = búsqueda.slice(0, 3).map(({ nombre, precio, stock_disponible }) =>
+      `- ${nombre} · ${precio}${Number.isSafeInteger(stock_disponible) ? ` · ${stock_disponible} en inventario` : ""}`);
+    resúmenes.push(fichas.join("\n"));
+  }
+  const dental = resultados.get("cotizar_dental_os");
+  if (dental?.planes?.length) {
+    resúmenes.push(`Tarifas mensuales de ${dental.producto}:\n` + dental.planes.map(p => `- ${p.plan}: ${p.total_mensual}`).join("\n"));
+  }
+  for (const nombre of ["estimar_impresion_3d", "estimar_termoformado"]) {
+    const estimación = resultados.get(nombre);
+    const total = typeof estimación?.total_estimado === "string" ? estimación.total_estimado : estimación?.total_estimado?.rango;
+    if (total) {
+      resúmenes.push(`Estimación preliminar: ${total}. Un especialista confirma el alcance y el importe final.`);
+    }
+  }
+  const división = resultados.get("consultar_division")?.contenido;
+  if (división?.titulo && typeof división.una_linea === "string") resúmenes.push(`${división.titulo}. ${división.una_linea}`);
+  const interés = resultados.get("registrar_interes");
+  if (interés?.folio) resúmenes.push(`Interés registrado con folio ${interés.folio}.`);
+  return resúmenes.join("\n\n");
+}
+
 /** Decide el texto visible sin ejecutar herramientas ni consultar al modelo. */
 function resolverSalidaAsesor({ texto, evidenciasMutacion, resultadosHerramientas }) {
   const limpio = typeof texto === "string" ? texto.trim() : "";
   const evidencias = Array.isArray(evidenciasMutacion) ? evidenciasMutacion : [];
   const turno = resumirEvidenciasTurno(evidencias);
   const herramientas = Array.isArray(resultadosHerramientas) ? resultadosHerramientas : [];
-  const envío = herramientas.findLast(r => r?.nombre === "cotizar_envio" && r.resultado?.ok)?.resultado;
-  // Una respuesta dedicada a envío puede salir directamente de la cotización.
-  // En turnos combinados se conserva la composición con los demás resultados.
-  if (envío?.resumen && herramientas.every(r => r.nombre === "cotizar_envio")) {
-    return { texto: envío.resumen, reescrita: true, motivo: "tarifa-de-envio-verificada" };
+  const envío = herramientas.findLast(r => r?.nombre === "cotizar_envio")?.resultado;
+  const intentoRegistro = herramientas.findLast(r => r?.nombre === "registrar_interes")?.resultado;
+  const registroFallido = intentoRegistro?.ok === false
+    ? "No pude confirmar el registro de tu interés. Puedes continuar por WhatsApp con un especialista." : "";
+  if (envío) {
+    const resumen = envío.ok === true && envío.resumen ||
+      "No pude confirmar la tarifa de envío. Revisa el código postal de 5 dígitos e inténtalo de nuevo.";
+    const otras = herramientas.filter(r => r.nombre !== "cotizar_envio");
+    const composición = otras.length ? [resumenComercial(otras, evidencias) || respuestaContextual(otras), resumen] : [resumen];
+    return { texto: [...composición, registroFallido].filter(Boolean).join("\n\n"), reescrita: true, motivo: "envio-desde-resultado-autorizado" };
+  }
+
+  const comercial = normalizarContexto(limpio).replace(/[*_`]/g, "");
+  const dinero = /(?:\$\s*\d|\b\d[\d,.]*\s*(?:mxn|pesos)\b|\b(?:cuesta|costara|pagarias|son)\s+\d+\b|\b(?:gratis|sin costo)\b|\bdescuento\b[^.!?\n]{0,30}\d+\s*%)/;
+  const fechaEntrega = /\b(?:llega\w*|entreg\w*|recib\w*|arriba\w*)\b[^.!?\n]{0,45}\b(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d+\s*(?:a\s*\d+\s*)?(?:dias|horas|semanas)|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))\b/;
+  const stock = /\b(?:en stock|agotad[oa]s?|en existencia|disponibl\w*\s+para\s+envio|(?:tenemos|quedan?)\s+\d+\s+(?:unidades|piezas|kits))\b/;
+  const envíoSinEvidencia = fechaEntrega.test(comercial) ||
+    dinero.test(comercial) && /\b(?:envio|paqueteria|flete|porte)\b/.test(comercial);
+  if (envíoSinEvidencia || dinero.test(comercial) || stock.test(comercial)) {
+    const autorizado = resumenComercial(herramientas, evidencias);
+    const aclaración = envíoSinEvidencia
+      ? "Para confirmar el costo y el plazo de envío necesito tu código postal de 5 dígitos y los productos del pedido."
+      : "Puedo verificar el precio y la disponibilidad al identificar el producto y la cantidad.";
+    return { texto: [autorizado, envíoSinEvidencia || !autorizado ? aclaración : "", registroFallido].filter(Boolean).join("\n\n"),
+      reescrita: true, motivo: "dato-comercial-desde-evidencia" };
+  }
+
+  const registro = /\b(?:registre|registramos|he registrado|guarde|guardamos|he guardado|agregue tus datos)\b[^.!?\n]{0,50}\b(?:interes|solicitud|prospecto|contacto)\b/.test(comercial);
+  if (registroFallido || (registro && !intentoRegistro?.ok)) {
+    const anterior = resumenComercial(herramientas, evidencias);
+    return { texto: `${anterior ? anterior + "\n\n" : ""}No pude confirmar el registro de tu interés. Puedes continuar por WhatsApp con un especialista.`,
+      reescrita: true, motivo: "registro-sin-persistencia-confirmada" };
   }
 
   if (!limpio) {
     return {
-      texto: respuestaDeterministaMutacion(evidencias) ||
+      texto: resumenComercial(herramientas, evidencias) ||
         respuestaContextual(resultadosHerramientas),
       reescrita: true,
       motivo: turno ? "redaccion-vacia-con-mutacion" : "redaccion-vacia"

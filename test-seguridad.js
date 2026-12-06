@@ -458,9 +458,9 @@ async function main() {
       afirmar(/const visible = sinTarjetas\(texto\);[\s\S]*?this\.hilo\.usuario\(texto, visible\);/.test(sinComentarios),
         "lo que escribe la persona dejó de pasar por el hilo con su versión visible sin tarjetas");
       afirmar(/hiloRecortado\(\) \{ return this\.hilo\.paraEnviar\(\); \}/.test(sinComentarios) &&
-        /body: JSON\.stringify\(\{ messages: this\.hiloRecortado\(\), carrito: items \}\)/.test(sinComentarios) &&
+        /body: JSON\.stringify\(\{ messages: this\.hiloRecortado\(\), carrito: items, visitante: Visitante\.id\(\) \}\)/.test(sinComentarios) &&
         /this\.pedirAlServidor\(carritoSolicitado\.items\)/.test(sinComentarios),
-        "/api/chat dejó de enviar solo el hilo del modelo");
+        "/api/chat envió datos ajenos al hilo saneado, carrito y visitante anónimo");
       afirmar(/'\\nEnvío' \+ \(sinCp \? '' : ' a CP ' \+ e\.cp\)/.test(fuente) &&
         /\(cp && !sinCp \? ' a CP ' \+ cp : ''\)/.test(fuente), "el desglose para el modelo volvió a llevar el CP");
     });

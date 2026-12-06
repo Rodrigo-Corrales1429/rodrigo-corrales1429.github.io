@@ -61,14 +61,16 @@ const { estadoEnvios, cotizarEnvio, respuestaPublicaEnvio, ubicar } = require(".
 const avisos = require("./notificaciones.js");
 const inventario = require("./inventario.js");
 const almacen = require("./almacen.js");
-// Opt-in explícito; una URL configurada sin modo también exige SQL. Un modo
-// inválido cierra comercio: jamás se interpreta como permiso para caer a RAM.
-const MODO_PERSISTENCIA = process.env.DATABASE_URL && process.env.PERSISTENCIA === "legacy" ? "invalid" :
-  process.env.PERSISTENCIA || (process.env.DATABASE_URL ? "postgres" : "legacy");
+const PRODUCCION = process.env.NODE_ENV === "production" || process.env.RENDER === "true";
+// La ausencia de URL en producción es un fallo de configuración, no permiso de guardar en RAM.
+const SQL_REQUERIDO = PRODUCCION || Boolean(process.env.DATABASE_URL);
+const MODO_PERSISTENCIA = SQL_REQUERIDO && process.env.PERSISTENCIA === "legacy" ? "invalid" :
+  process.env.PERSISTENCIA || (SQL_REQUERIDO ? "postgres" : "legacy");
 const COMERCIO = MODO_PERSISTENCIA === "legacy" ? null : require("./services/postgres-runtime").createRuntime();
 const { oferta: ofertaWeb } = require("./services/valquiria-web");
 const { presentarOferta, render: renderWeb, csp: cspWeb } = require("./services/valquiria-web-html");
 const prospectosWeb = require("./services/valquiria-web-prospectos");
+const intereses = require("./services/intereses");
 const { separarTurno, respuestaWeb } = require("./services/valquiria-web-asesor");
 const { crearIdentidad, duenoDeReserva } = require("./identidad.js");
 const { minimizar: minimizarPii, contactoEscrito } = require("./assets/js/pii-comercial.js");
@@ -180,7 +182,8 @@ const MAX_ITERACIONES_FUNCTION_CALL = 6;
    límite duro antes de rendirse; la p99 real de flash está muy por debajo.
    Bajarlo por debajo de ~20 s empieza a cortar turnos legítimos con varias
    llamadas a herramientas encadenadas. */
-const TIMEOUT_GEMINI_MS = parseInt(process.env.GEMINI_TIMEOUT_MS || "45000", 10);
+const TIMEOUT_GEMINI_MS = parseInt(process.env.GEMINI_TIMEOUT_MS || "35000", 10);
+const DURACION_TURNO_IA_MS = 38_000;
 
 /* Caracteres sumados de todo el historial en una petición. Ver validarHistorial. */
 const MAX_CARACTERES_HISTORIAL = parseInt(
@@ -661,10 +664,9 @@ Sin encabezados Markdown ni listas largas: esto es una conversación.
 // ----------------------------------------------------------------------------
 
 function conTimeout(promise, ms, msg = "Timeout") {
-  return Promise.race([
-    promise,
-    new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))
-  ]);
+  let reloj;
+  const espera = new Promise((_, rechazar) => { reloj = setTimeout(() => rechazar(new Error(msg)), ms); });
+  return Promise.race([promise, espera]).finally(() => clearTimeout(reloj));
 }
 
 /**
@@ -717,17 +719,26 @@ function contarLlamadaIA() {
   USO_GEMINI.marcas.push(Date.now());
 }
 
-async function generarConReintento(peticion, intentos = 3) {
+async function generarConReintento(peticion, vencimiento, intentos = 3) {
   let ultimo;
   for (let i = 0; i < intentos; i++) {
+    const restante = vencimiento - Date.now();
+    if (restante <= 0) throw new Error("Timeout del Asesor.");
+    const presupuesto = estadoPresupuestoIA();
+    if (presupuesto.agotadoDia || presupuesto.agotadoMinuto) {
+      throw Object.assign(new Error("Cuota de llamadas del Asesor agotada."), { status: 429 });
+    }
+    const límite = Math.min(restante, TIMEOUT_GEMINI_MS > 0 ? TIMEOUT_GEMINI_MS : restante);
+    const señal = AbortSignal.timeout(límite);
     contarLlamadaIA();
     try {
       return await conTimeout(
-        ai.models.generateContent(peticion),
-        TIMEOUT_GEMINI_MS,
-        "Gemini no respondió a tiempo (45s). Por favor reintenta."
+        ai.models.generateContent({ ...peticion, config: { ...peticion.config, abortSignal: señal } }),
+        límite,
+        "Gemini no respondió a tiempo."
       );
     } catch (e) {
+      if (señal.aborted) throw new Error("Timeout de Gemini.");
       ultimo = e;
       const texto = String(e?.message || "");
       const codigo = Number(e?.status) ||
@@ -740,6 +751,7 @@ async function generarConReintento(peticion, intentos = 3) {
       /* Espera creciente con algo de ruido: si dos visitantes se topan con el
          límite en el mismo segundo, no conviene que reintenten a la vez. */
       const espera = Math.round((1200 * Math.pow(2, i)) * (0.75 + Math.random() * 0.5));
+      if (Date.now() + espera >= vencimiento) throw ultimo;
       console.warn(
         `[gemini] ${codigo || "fallo"} transitorio; reintento ${i + 1}/${intentos - 1} en ${espera}ms`
       );
@@ -1007,14 +1019,14 @@ function tarjetaProducto(sku) {
  *  - Una solicitud explícita de visitar una división ofrece un enlace propio.
  */
 async function correrConversacion(historialInicial, contextoSesion = "", carrito = [],
-  { contactoRetenido = {}, leads = new Map() } = {}) {
+  { contactoRetenido = {}, leads = new Map(), guardarInteres } = {}) {
   const contents = [...historialInicial];
   /* El carrito real viaja hasta la herramienta de cotización, que es quien
      calcula el estado final. Va por aquí y no por el historial a propósito:
      el modelo puede perder el hilo del estado sin que la cuenta se estropee.
      Lo mismo el contacto retenido: el modelo no lo ve. Y `leads`, el mapa de
      ESTA petición donde registrar_interes deja el lead completo por folio. */
-  const ctxHerramientas = { carrito, contactoRetenido, leads,
+  const ctxHerramientas = { carrito, contactoRetenido, leads, guardarInteres,
     ...(COMERCIO ? { obtenerStock: async () => new Map((await COMERCIO.inventory()).map(p => [p.sku, p.disponible])) } : {}) };
 
   let skusParaTarjetas = [];
@@ -1023,6 +1035,7 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
   const herramientasUsadas = [];
   const resultadosHerramientas = [];
   const evidenciasMutacion = [];
+  const vencimiento = Date.now() + DURACION_TURNO_IA_MS;
   const ultimoUsuario = historialInicial.findLast(m => m.role === "user");
   const destino = destinoNavegacionDivision(ultimoUsuario?.parts.map(p => p.text).join(" "));
 
@@ -1078,12 +1091,20 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
     };
   };
 
+  const desdeEvidencia = () => empaquetar(resolverSalidaAsesor({ texto: "", evidenciasMutacion, resultadosHerramientas }).texto);
+
   for (let iter = 0; iter < MAX_ITERACIONES_FUNCTION_CALL; iter++) {
-    const response = await generarConReintento({
+    let response;
+    try {
+      response = await generarConReintento({
         model: MODELO,
         contents,
         config: configGemini({}, contextoSesion)
-      });
+      }, vencimiento);
+    } catch (error) {
+      if (!resultadosHerramientas.length) throw error;
+      return desdeEvidencia();
+    }
 
     const functionCalls = extraerFunctionCalls(response);
 
@@ -1095,6 +1116,7 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
 
       const partesRespuesta = [];
       for (const fc of functionCalls) {
+        if (Date.now() >= vencimiento) return desdeEvidencia();
         const carritoAntes = ctxHerramientas.carrito;
         /* `await`: cotizar_envio puede salir a la API de la paquetería. Las
            demás herramientas siguen siendo síncronas y resuelven de inmediato. */
@@ -1178,6 +1200,18 @@ app.get("/health", (req, res) => {
   res.json({ ok: true });
 });
 
+const limitarReadiness = crearLimitador({ nombre: "ready", max: 60, maxDiario: 10_000,
+  mensaje: "Demasiadas comprobaciones de disponibilidad." });
+app.get("/ready", limitarReadiness, async (req, res) => {
+  try {
+    if (MODO_PERSISTENCIA !== "postgres") return res.status(503).json({ ok: false });
+    await COMERCIO.ready();
+    return res.json({ ok: true });
+  } catch {
+    return res.status(503).json({ ok: false });
+  }
+});
+
 const limitarProspectosWeb = crearLimitador({
   nombre: "prospectos-web", max: 8, maxDiario: 24,
   mensaje: "Espera un momento antes de reenviar tu solicitud. También puedes escribir por WhatsApp."
@@ -1189,17 +1223,29 @@ if (process.env.VALQUIRIA_WEB_DATABASE_URL) {
 }
 const bandejaWeb = process.env.VALQUIRIA_WEB_DATABASE_URL ? bandejaWebDedicada :
   (MODO_PERSISTENCIA === "postgres" && COMERCIO?.state.configuration_valid ? COMERCIO : null);
-const formularioWebDisponible = () =>
+const formularioWebConfigurado = () =>
   process.env.VALQUIRIA_WEB_FORMULARIO_ACTIVO === "1" && Boolean(bandejaWeb) && tokenAdminUsable();
+let comprobacionWeb;
+async function formularioWebDisponible() {
+  if (!formularioWebConfigurado()) return false;
+  if (!comprobacionWeb) {
+    const consulta = bandejaWebDedicada ? bandejaWebDedicada.ready() : COMERCIO.readyProspectos();
+    comprobacionWeb = consulta.then(() => true, () => false)
+      .finally(() => { comprobacionWeb = undefined; });
+  }
+  return comprobacionWeb;
+}
 
 // Respuesta útil para un proxy del sitio que enrute únicamente la URL canónica.
-app.get("/ia/web/", (req, res) => {
+app.get("/ia/web/", limitarPulso, async (req, res) => {
   res.set("Content-Security-Policy", cspWeb + "; frame-ancestors 'none'");
-  res.type("html").send(renderWeb(ofertaWeb(), formularioWebDisponible(), process.env.VALQUIRIA_WEB_PROXY === "1"));
+  const disponible = await formularioWebDisponible();
+  res.type("html").send(renderWeb(ofertaWeb(), disponible, process.env.VALQUIRIA_WEB_PROXY === "1"));
 });
 
-app.get("/api/valquiria-web/oferta", limitarPulso, (req, res) => {
-  res.json(presentarOferta(ofertaWeb(), formularioWebDisponible()));
+app.get("/api/valquiria-web/oferta", limitarPulso, async (req, res) => {
+  const disponible = await formularioWebDisponible();
+  res.json(presentarOferta(ofertaWeb(), disponible));
 });
 
 app.post("/api/valquiria-web/prospectos", limitarProspectosWeb, async (req, res) => {
@@ -1207,7 +1253,7 @@ app.post("/api/valquiria-web/prospectos", limitarProspectosWeb, async (req, res)
   if (!req.is("application/json")) return res.status(415).json({ error: "Formato de solicitud no permitido." });
   const lead = prospectosWeb.validar(req.body);
   if (lead.error) return res.status(400).json(lead);
-  if (!formularioWebDisponible()) return res.status(503).json({ error: "El formulario no está disponible. Escríbenos por WhatsApp." });
+  if (!formularioWebConfigurado()) return res.status(503).json({ error: "El formulario no está disponible. Escríbenos por WhatsApp." });
   try {
     const resultado = await bandejaWeb.guardarProspectoWeb(lead);
     if (resultado.conflicto) return res.status(409).json({ error: "Los datos del envío cambiaron. Revisa tu solicitud e inténtalo de nuevo." });
@@ -1279,8 +1325,28 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
        El contacto que la persona escribió se queda en el servidor, para
        completar un registro de interés sin pasar por el modelo. */
     const historial = minimizarHistorial(crudo);
-    const contactoRetenido = contactoEscrito(
-      crudo.filter(m => m.role === "user").flatMap(m => m.parts.map(p => p.text)));
+    const solicitudes = crudo.filter(m => m.role === "user").map(m => m.parts.map(p => p.text).join(" "));
+    const contactoRetenido = contactoEscrito(solicitudes);
+    const sesionInteres = duenoDeReserva(req) || crypto.randomUUID();
+    const guardarInteres = COMERCIO && (lead => {
+      // El modelo redacta el resumen. La persona autoriza el uso de su contacto.
+      const permiso = /\b(?:cont[aá]ctenme|cont[aá]ctame|pueden contactarme|pueden llamarme|(?:les|te) dejo mi (?:correo|tel[eé]fono|whatsapp)|acepto que me contacten)\b/i;
+      const negativa = /\b(?:no|nunca)\b[^.!?\n]{0,45}\b(?:contact\w*|llam\w*|escrib\w*|guard\w*|almacen\w*|compart\w*|acepto|autoriz\w*)\b/i;
+      const últimaPreferencia = solicitudes.findLast(texto => permiso.test(texto) || negativa.test(texto));
+      const consiente = Boolean(últimaPreferencia && permiso.test(últimaPreferencia) && !negativa.test(últimaPreferencia));
+      const ofrecido = contactoEscrito(consiente ? [últimaPreferencia] : []);
+      const soloCorreo = /\b(?:solo|s[oó]lo|[uú]nicamente)\s+(?:por\s+)?(?:correo|email)\b/i.test(últimaPreferencia || "");
+      const soloTeléfono = /\b(?:solo|s[oó]lo|[uú]nicamente)\s+(?:por\s+)?(?:whatsapp|tel[eé]fono|llamada)\b/i.test(últimaPreferencia || "");
+      const correo = !soloTeléfono && ofrecido.correo?.length <= 160 ? ofrecido.correo : null;
+      const telefono = !soloCorreo && ofrecido.telefono?.length <= 32 ? ofrecido.telefono : null;
+      const nombre = consiente && lead.nombre && /\b(?:me llamo|mi nombre es)\s/i.test(últimaPreferencia) &&
+        últimaPreferencia.includes(lead.nombre) ? lead.nombre : null;
+      return COMERCIO.registrarInteres({ ...lead, nombre, correo, telefono,
+        resumen: minimizarPii(lead.resumen) }, { solicitud: solicitudes.map(minimizarPii), sesion: sesionInteres,
+        webHook: Boolean(process.env.LEADS_WEBHOOK_URL),
+        aviso: avisos.estadoAvisos({ permitirWebhookLeads: false }).canales.some(canal =>
+          canal !== "webhook" || process.env.AVISOS_WEBHOOK_URL !== process.env.LEADS_WEBHOOK_URL) });
+    });
 
     const carrito = sanearCarrito(req.body?.carrito);
     /* Los leads que registre ESTA conversación, por folio. Es de la petición:
@@ -1292,7 +1358,7 @@ app.post("/api/chat", limitarTasa, async (req, res) => {
         ? "\nLa consulta de Valquiria Web ya se atiende por separado. Resuelve las demás solicitudes; omite precios y condiciones de servicios web."
         : ""),
       carrito,
-      { contactoRetenido, leads: leadsDeEstaConversacion }
+      { contactoRetenido, leads: leadsDeEstaConversacion, guardarInteres }
     );
 
     /* ─── Avisos ───────────────────────────────────────────────────────────
@@ -1498,7 +1564,7 @@ app.post("/api/pago", limitarPagos, async (req, res) => {
   try {
     const mpToken = process.env.MP_ACCESS_TOKEN;
     const soloConsulta = req.body?.recuperar_intento === true;
-    const crear = !!mpToken && !soloConsulta;
+    const crear = !!mpToken && !soloConsulta && process.env.COMMERCE_CHECKOUT_PAUSADO !== "1";
 
     /* SIN VISITANTE NO HAY PEDIDO. El dueño de la reserva es el UUID v4 que
        manda la tienda (ver identidad.js); sin uno válido no se aparta nada ni
@@ -2024,6 +2090,7 @@ app.post("/api/pago/webhook", async (req, res) => {
      exactamente para lo que existen los reintentos. La idempotencia de arriba
      es lo que hace que reintentar sea barato. */
   try {
+    if (COMERCIO) await COMERCIO.ready();
     const pago = await consultarPago(dataId, mpToken, conTimeout);
     if (COMERCIO) {
       const result = await COMERCIO.reconcile(pago, dataId);
@@ -2345,9 +2412,17 @@ function tokenValido(recibido, esperado) {
   return crypto.timingSafeEqual(a, b);
 }
 
-app.get("/api/leads", limitarAdmin, (req, res) => {
+async function interesesAdministrativos() {
+  const legacy = obtenerLeads();
+  if (!COMERCIO) return legacy;
+  const sql = await COMERCIO.listarIntereses();
+  return [...sql, ...legacy].slice(0, 200);
+}
+
+app.get("/api/leads", limitarAdmin, async (req, res) => {
   if (!exigirAdmin(req, res)) return;
-  res.json({ ok: true, leads: obtenerLeads() });
+  try { return res.json({ ok: true, leads: await interesesAdministrativos() }); }
+  catch { return res.status(503).json({ ok: false, error: "Intereses temporalmente no disponibles." }); }
 });
 
 /**
@@ -2618,9 +2693,9 @@ app.get("/api/admin/prospectos-web", limitarAdmin, async (req, res) => {
 
 app.get("/api/admin/resumen", limitarAdmin, async (req, res) => {
   if (!exigirAdmin(req, res)) return;
-  let sql;
+  let sql, leads;
   if (COMERCIO) {
-    try { sql = await COMERCIO.admin(); }
+    try { [sql, leads] = await Promise.all([COMERCIO.admin(), interesesAdministrativos()]); }
     catch { return res.status(503).json({ error: "Comercio temporalmente no disponible.", persistencia: { ...COMERCIO.state } }); }
   }
   const pedidos = sql ? sql.pedidos : [...PEDIDOS.values()]
@@ -2667,7 +2742,7 @@ app.get("/api/admin/resumen", limitarAdmin, async (req, res) => {
       en_el_aire_centavos: pendientes.reduce((s, p) => s + (p.total_centavos || 0), 0)
     },
     pedidos,
-    leads: obtenerLeads().slice(0, 50),
+    leads: (leads || obtenerLeads()).slice(0, 50),
     actividad: avisos.bitacora({ limite: 120 }),
     canales: avisos.estadoAvisos(),
     envios: estadoEnvios(),
@@ -2679,9 +2754,10 @@ app.get("/api/admin/resumen", limitarAdmin, async (req, res) => {
       pagos: Boolean(process.env.MP_ACCESS_TOKEN),
       webhook_firmado: Boolean(process.env.MP_WEBHOOK_SECRET),
       modelo: MODELO,
+      checkout_pausado: process.env.COMMERCE_CHECKOUT_PAUSADO === "1",
       leads_webhook: Boolean(process.env.LEADS_WEBHOOK_URL)
     },
-    advertencia_persistencia: sql ? "Pedidos/pagos/inventario: PostgreSQL. Leads y telemetría siguen en el almacén legacy." :
+    advertencia_persistencia: sql ? "Pedidos, pagos e intereses nuevos: PostgreSQL. La telemetría general usa el almacén legacy." :
       "Los pedidos e intereses de esta pantalla viven en la memoria del " +
       "proceso: al reiniciarse Render se vacían. El registro definitivo de " +
       "cobros está en Mercado Pago."
@@ -2741,7 +2817,7 @@ function auditarConfiguracion() {
   if (process.env.MP_ACCESS_TOKEN && !BACKEND_URL) {
     flojos.push("BACKEND_URL / RENDER_EXTERNAL_URL — sin aviso automático de pagos aprobados.");
   }
-  if (!process.env.LEADS_WEBHOOK_URL) {
+  if (!process.env.LEADS_WEBHOOK_URL && !COMERCIO) {
     flojos.push("LEADS_WEBHOOK_URL — los prospectos se pierden al reiniciarse Render.");
   }
   if (!process.env.LEADS_TOKEN) {
@@ -2761,6 +2837,9 @@ function auditarConfiguracion() {
       "ALMACEN_RUTA — pedidos, intereses y bitácora se BORRAN cuando Render " +
       "reinicia. Se arregla con un Persistent Disk. Ver AVISOS.md §7."
     );
+  }
+  if (COMERCIO && !COMERCIO.state.configuration_valid) {
+    flojos.push("PostgreSQL comercial sin configurar. Pagos e intereses están cerrados hasta verificar SQL.");
   }
   if (!process.env.NODE_ENV) {
     flojos.push(
@@ -2842,7 +2921,15 @@ let outboxEnCurso = false;
 function despertarOutbox() {
   if (!COMERCIO || outboxEnCurso) return;
   outboxEnCurso = true;
-  COMERCIO.ready().then(() => COMERCIO.drain(async (entry, order) => {
+  COMERCIO.ready().then(() => COMERCIO.drain(async (entry, order, lead) => {
+    if (entry.channel === "leads_webhook") {
+      const url = process.env.LEADS_WEBHOOK_URL;
+      if (!url || !lead) return false;
+      const result = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json",
+        "X-Idempotency-Key": entry.id }, signal: AbortSignal.timeout(8000),
+      body: JSON.stringify({ ...intereses.presentar(lead), evento_id: entry.id }) });
+      return result.ok;
+    }
     if (entry.event_type === "pago_aprobado" &&
         (!order || order.payment_state !== "approved" || order.fulfillment_state !== "allocated")) return true;
     const buyer = order ? { nombre: order.buyer_name, email: order.buyer_email,
@@ -2863,7 +2950,8 @@ function despertarOutbox() {
       total_centavos: entry.event_data.total_centavos ?? Number(order?.total_centavos || 0),
       comprador: contactoEnUnaLinea(buyer), whatsapp: buyer?.whatsapp, direccion: buyer?.direccion, cp: buyer?.cp,
       items: order?.items.map(i => `${i.quantity}× ${i.title}`).join(", "),
-      envio: order?.shipping_quote?.envio, logistica: order?.shipping_quote?.logistica });
+      envio: order?.shipping_quote?.envio, logistica: order?.shipping_quote?.logistica },
+    { omitirWebhookLeads: Boolean(entry.lead_id) });
   })).catch(() => console.error("[commerce] outbox_retry_pending"))
     .finally(() => { outboxEnCurso = false; });
 }

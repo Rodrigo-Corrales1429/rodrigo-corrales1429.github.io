@@ -811,7 +811,7 @@ function contactoDelLead(args, retenido = {}) {
   return [retenido.telefono, retenido.correo].filter(Boolean).join(" · ") || null;
 }
 
-function registrarInteres(args, ctx = {}) {
+async function registrarInteres(args, ctx = {}) {
   const division = normalizarClave(args?.division) || "sin_clasificar";
   const resumen = typeof args?.resumen === "string" ? args.resumen.trim() : "";
 
@@ -838,6 +838,15 @@ function registrarInteres(args, ctx = {}) {
       ? args.urgencia
       : "exploratoria"
   };
+
+  if (ctx.guardarInteres) {
+    try {
+      const confirmado = await ctx.guardarInteres(lead);
+      return respuestaLead(confirmado);
+    } catch {
+      return { ok: false, error: "No pude confirmar el registro. Ofrece continuar por WhatsApp." };
+    }
+  }
 
   LEADS_EN_MEMORIA.push(lead);
   if (LEADS_EN_MEMORIA.length > MAX_LEADS_MEMORIA) LEADS_EN_MEMORIA.shift();

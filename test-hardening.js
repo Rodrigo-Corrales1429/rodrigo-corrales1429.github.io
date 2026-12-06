@@ -4,6 +4,7 @@ const assert = require("assert");
 const http = require("http");
 const { spawn } = require("child_process");
 const path = require("path");
+const { gzipSync } = require("node:zlib");
 
 const HOST = "127.0.0.1";
 const PORT = 4723;
@@ -55,7 +56,9 @@ async function pedir(base, ruta, opciones = {}) {
 }
 
 async function main() {
+  let llamadasPago = 0;
   const mp = http.createServer((req, res) => {
+    llamadasPago++;
     req.resume();
     res.writeHead(400, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ message: MARCADOR, payload: { direccion: MARCADOR } }));
@@ -114,19 +117,30 @@ async function main() {
     assert.strictEqual(invalido.headers.get("x-frame-options"), "DENY");
     pruebas++;
 
-    const pago = await pedir(base, "/api/pago", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
+    const cuerpoPago = JSON.stringify({
         items: [{ sku: "ValEnd", cantidad: 1 }],
         comprador: {
           nombre: "Nombre Privado", whatsapp: "7717959131", email: "privado@ejemplo.mx",
           cp: "03330", direccion: "Calle Privada 120, Centro, Ciudad de México"
         },
         visitante: "3f1c2a4e-8b7d-4c6a-9e2f-1a2b3c4d5e6f"
-      })
+      });
+    const cerrado = await pedir(base, "/api/pago", {
+      method: "POST", headers: { "Content-Type": "application/json", "Content-Encoding": "gzip" },
+      body: gzipSync(cuerpoPago)
+    });
+    assert.strictEqual(cerrado.status, 503, "producción sin SQL debe cerrar antes de llamar al proveedor");
+    assert.strictEqual((await pedir(base, "/ready")).status, 503);
+    assert.strictEqual(llamadasPago, 0);
+    pruebas++;
+
+    activo.hijo.kill();
+    activo = await iniciarServidor({ modo: "development", puerto: PORT + 6 });
+    const pago = await pedir(activo.base, "/api/pago", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: cuerpoPago
     });
     assert.strictEqual(pago.status, 502);
-    const firma = await pedir(base, "/api/pago/webhook", {
+    const firma = await pedir(activo.base, "/api/pago/webhook", {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-request-id": MARCADOR + "@correo.mx" },
       body: JSON.stringify({ type: "payment", data: { id: MARCADOR + "@correo.mx" } })

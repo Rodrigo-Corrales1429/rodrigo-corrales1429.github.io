@@ -203,7 +203,8 @@ async function main() {
       const base = { COMMERCE_HMAC_KEY: hashKey, MP_ACCOUNT_ID: "test-account", MP_ENVIRONMENT: "sandbox", NODE_ENV: "test" };
       assert.equal(config(base).key.length, 32);
       for (const overrides of [{ COMMERCE_HMAC_KEY: undefined }, { COMMERCE_HMAC_KEY: "ab" },
-        { MP_ACCOUNT_ID: undefined }, { MP_ENVIRONMENT: "invalid" }, { NODE_ENV: "production" }, { PERSISTENCIA: "invalid" }]) {
+        { MP_ACCOUNT_ID: undefined }, { MP_ENVIRONMENT: "invalid" }, { NODE_ENV: "production" },
+        { RENDER: "true" }, { PERSISTENCIA: "invalid" }]) {
         assert.throws(() => config({ ...base, ...overrides }), /commerce_unavailable/);
       }
     });
@@ -217,6 +218,20 @@ async function main() {
       assert.deepEqual((await request(app, "/health")).body, { ok: true });
       assert.doesNotMatch(JSON.stringify(result.body), /postgres|valquiria_test|SELECT|localhost|127\.0\.0\.1/i);
       assert.doesNotMatch(result.body.error, /Conservamos el intento|posible cobro duplicado/);
+    });
+    await reset(); app = await boot();
+    await test("Pausa de corte: conserva preferencia existente y concilia webhook sin abrir pedidos nuevos", async () => {
+      const datos = input();
+      const llave = "pausa-checkout-sintetico";
+      const folio = await successful(app, datos, llave);
+      const pago = await paid(folio);
+      await stop(app); app = await boot({ COMMERCE_CHECKOUT_PAUSADO: "1" });
+      assert.equal((await checkout(app)).status, 503);
+      assert.equal((await checkout(app, { ...datos, recuperar_intento: true }, llave)).body.folio, folio);
+      assert.equal(preferences, 1);
+      assert.equal(await count("orders"), 1);
+      assert.equal((await webhook(app, pago)).status, 200);
+      assert.equal((await row(folio)).payment_state, "approved");
     });
     await reset(); app = await boot();
     await test("conexión SQL cortada DURANTE TX1: rollback total, cero MP y 503", async () => {

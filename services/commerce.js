@@ -133,7 +133,7 @@ async function drainOutbox(pool, deliver, limit = 20) {
       const selected = (await client.query(`SELECT id FROM outbox WHERE
         ((state IN ('pending','failed') AND next_attempt_at<=clock_timestamp()) OR
           (state='sending' AND lease_until<clock_timestamp()))
-        ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
+        ORDER BY (lead_id IS NOT NULL),next_attempt_at,created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED`)).rows[0];
       if (!selected) return null;
       return (await client.query(`UPDATE outbox SET state='sending',lease_until=clock_timestamp()+interval '30 seconds',
         lease_generation=lease_generation+1,retry_count=retry_count+1,updated_at=clock_timestamp()
@@ -143,7 +143,10 @@ async function drainOutbox(pool, deliver, limit = 20) {
     let delivered = false;
     try {
       const order = row.order_id && (await pool.query("SELECT folio FROM orders WHERE id=$1", [row.order_id])).rows[0];
-      delivered = await deliver(row, order ? await getOrder(pool, order.folio) : null) === true;
+      const lead = row.lead_id && row.channel === "leads_webhook"
+        ? (await pool.query("SELECT * FROM leads WHERE id=$1 AND source='advisor'", [row.lead_id])).rows[0]
+        : null;
+      delivered = await deliver(row, order ? await getOrder(pool, order.folio) : null, lead) === true;
     } catch { /* No persistir mensaje, SQL ni PII del error. */ }
     await pool.query(`UPDATE outbox SET state=$2,lease_until=NULL,external_result_code=$3,
       next_attempt_at=clock_timestamp()+interval '1 minute',updated_at=clock_timestamp()

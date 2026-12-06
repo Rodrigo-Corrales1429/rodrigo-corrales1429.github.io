@@ -10,6 +10,7 @@ const { getOrder, checkoutPorIdempotencia } = require("./orders");
 const { reservationLimits } = require("./inventory");
 const { getProductoPorSku } = require("../catalog.js");
 const { centavosAPesos } = require("../quote-engine.js");
+const intereses = require("./intereses");
 
 const MESSAGE = "El pago en línea no está disponible temporalmente. Intenta de nuevo en unos minutos o escríbenos por WhatsApp.";
 const UNCERTAIN_MESSAGE = "No pudimos confirmar el estado de tu intento de pago. Para evitar un posible cobro duplicado, no vuelvas a pagar por ahora. Conservamos el intento para conciliación.";
@@ -21,7 +22,7 @@ function config(env = process.env) {
   }
   if (!/^[A-Za-z0-9_-]{1,120}$/.test(env.MP_ACCOUNT_ID || "") ||
       !["production", "sandbox"].includes(env.MP_ENVIRONMENT)) throw unavailable();
-  if (env.NODE_ENV === "production" && env.MP_ENVIRONMENT !== "production") throw unavailable();
+  if ((env.NODE_ENV === "production" || env.RENDER === "true") && env.MP_ENVIRONMENT !== "production") throw unavailable();
   return { key: Buffer.from(env.COMMERCE_HMAC_KEY, "hex"), expected: {
     accountId: env.MP_ACCOUNT_ID, environment: env.MP_ENVIRONMENT } };
 }
@@ -74,9 +75,10 @@ function createRuntime() {
         file.version === rows[i].version && file.name === rows[i].name && file.checksum === rows[i].checksum);
       if (!state.schema_compatible) throw unavailable();
       // Consulta sin DDL: un schema mutilado aun con checksum correcto tampoco permite cobrar.
-      await pool.query(`SELECT a.expires_at,o.shipping_quote,p.method_type,b.payment_event_id,b.event_data
+      await pool.query(`SELECT a.expires_at,o.shipping_quote,p.method_type,b.payment_event_id,b.event_data,l.source,l.public_folio
         FROM payment_attempts a JOIN orders o ON o.id=a.order_id
-        LEFT JOIN payments p ON p.order_id=o.id LEFT JOIN outbox b ON b.order_id=o.id LIMIT 0`);
+        LEFT JOIN payments p ON p.order_id=o.id LEFT JOIN outbox b ON b.order_id=o.id
+        LEFT JOIN leads l ON l.id=b.lead_id LIMIT 0`);
     } catch (error) {
       if (!error.commerceUnavailable) state.db_connected = false;
       state.schema_compatible = false;
@@ -168,7 +170,9 @@ function createRuntime() {
       count(*) FILTER(WHERE event_type='pago_aprobado' AND channel='orders_webhook')::int AS pagos,
       coalesce(sum((event_data->>'total_centavos')::bigint)
         FILTER(WHERE event_type='pago_aprobado' AND channel='orders_webhook'),0)::text AS cobrado_centavos,
-      count(*) FILTER(WHERE event_type='pago_revision')::int AS revision
+      count(*) FILTER(WHERE event_type='pago_revision')::int AS revision,
+      (SELECT count(*)::int FROM leads WHERE source='advisor' AND created_at>=
+        date_trunc('day',clock_timestamp() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City') AS leads
       FROM outbox WHERE created_at>=date_trunc('day',clock_timestamp() AT TIME ZONE 'America/Mexico_City')
         AT TIME ZONE 'America/Mexico_City'`)).rows[0];
     for (const amount of [money.cobrado_centavos, money.en_el_aire_centavos, today.cobrado_centavos]) {
@@ -191,7 +195,20 @@ function createRuntime() {
     const prospectos = require("./valquiria-web-prospectos");
     return prospectos[operación](pool, datos);
   }
+  async function registrarInteres(lead, { solicitud, sesion, webHook, aviso }) {
+    await ready();
+    const clave = crypto.createHmac("sha256", settings.key).update(JSON.stringify([
+      "interes-asesor", lead.division, lead.telefono || "", lead.correo || "", sesion, solicitud
+    ])).digest("hex");
+    return intereses.registrar(pool, lead, { clave, webHook, aviso });
+  }
+  async function listarIntereses() {
+    await ready();
+    return intereses.listar(pool);
+  }
   return { MESSAGE, UNCERTAIN_MESSAGE, ready, inventory, prepare, recoverCheckout, reconcile, read, publicOrder, admin, state,
+    registrarInteres, listarIntereses,
+    readyProspectos: async () => { await ready(); await intereses.verificarEscritura(pool); },
     guardarProspectoWeb: lead => conLeadsWeb("guardar", lead),
     listarProspectosWeb: () => conLeadsWeb("listar"),
     claimPreference: (id, options) => domain.claimPreference(pool, id, options),

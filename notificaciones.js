@@ -208,8 +208,7 @@ async function porWhatsApp(texto) {
   }
 }
 
-async function porWebhook(evento, texto) {
-  const url = process.env.AVISOS_WEBHOOK_URL || process.env.LEADS_WEBHOOK_URL;
+async function porWebhook(evento, texto, url = process.env.AVISOS_WEBHOOK_URL || process.env.LEADS_WEBHOOK_URL) {
   if (!url) return false;
   try {
     const r = await conTimeout(url, {
@@ -238,7 +237,7 @@ function idAviso(evento) {
 }
 
 /** Reparte un texto por todos los canales encendidos. */
-async function repartir(evento, texto) {
+async function repartir(evento, texto, webhook) {
   if (SILENCIO) {
     console.log(`[AVISO-SILENCIADO] tipo=${/^[a-z_]{1,40}$/.test(evento.tipo || "") ? evento.tipo : "desconocido"} id=${idAviso(evento)} prioridad=${evento.prioridad}`);
     return true;
@@ -246,7 +245,7 @@ async function repartir(evento, texto) {
   const resultados = await Promise.allSettled([
     porTelegram(texto),
     porWhatsApp(texto),
-    porWebhook(evento, texto)
+    porWebhook(evento, texto, webhook)
   ]);
   const entregado = resultados.some(r => r.status === "fulfilled" && r.value === true);
   if (!entregado) {
@@ -618,13 +617,13 @@ function metricas() {
 }
 
 /** Qué canales están realmente encendidos. Para /health y el arranque. */
-function estadoAvisos() {
+function estadoAvisos({ permitirWebhookLeads = true } = {}) {
   const canales = [];
   if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) canales.push("telegram");
   if (process.env.WHATSAPP_TOKEN && process.env.WHATSAPP_PHONE_ID && process.env.WHATSAPP_DESTINO) {
     canales.push(process.env.WHATSAPP_PLANTILLA ? "whatsapp(plantilla)" : "whatsapp(24h)");
   }
-  if (process.env.AVISOS_WEBHOOK_URL || process.env.LEADS_WEBHOOK_URL) canales.push("webhook");
+  if (process.env.AVISOS_WEBHOOK_URL || permitirWebhookLeads && process.env.LEADS_WEBHOOK_URL) canales.push("webhook");
   return {
     canales,
     hay_canal: canales.length > 0,
@@ -661,10 +660,12 @@ module.exports = {
   avisar,
   // Sólo el adaptador SQL: la outbox espera el resultado real del canal. No es
   // autoridad financiera; una entrega fallida conserva el evento para retry.
-  entregarDurable: async evento => {
+  entregarDurable: async (evento, opciones = {}) => {
     const redactar = REDACCION[evento.tipo];
     const texto = redactar ? redactar(evento) : "Pedido que requiere revisión operacional.";
-    return repartir({ ...evento, prioridad: "urgente" }, texto);
+    const webhook = opciones.omitirWebhookLeads &&
+      (!process.env.AVISOS_WEBHOOK_URL || process.env.AVISOS_WEBHOOK_URL === process.env.LEADS_WEBHOOK_URL) ? null : undefined;
+    return repartir({ ...evento, prioridad: "urgente" }, texto, webhook);
   },
   /* Se exporta para poder AFIRMAR en las pruebas qué lleva cada aviso. El
      canal silenciado recorta el texto a 120 caracteres, así que sin esto no

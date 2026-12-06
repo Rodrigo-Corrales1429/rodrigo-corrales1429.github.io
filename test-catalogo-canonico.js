@@ -317,8 +317,9 @@ test("Gate D: las exclusiones y la verificación impiden publicar código y dato
   const directorio = fs.mkdtempSync(path.join(os.tmpdir(), "vq-pages-test-"));
   try {
     for (const [dir, nombres] of [["", ["index.html", "sitemap.xml", ".env", "server.js"]],
-      ["catalogo", ["index.html"]], ["ia/web", ["index.html"]], ["assets/js", ["catalogo-datos.js"]],
-      ["assets/vq-web", ["og-lanzamiento.jpg", "og-servicio.jpg"]], ["db", ["001.sql"]]]) {
+      ["catalogo", ["index.html"]], ["ia/web", ["index.html"]], ["assets/js", ["catalogo-datos.js", "valquiria-web.js"]],
+      ["assets/css", ["valquiria-web.css"]], ["assets/vq-web", ["isotipo-90.png", "plataforma-portada-720.jpg",
+        "og-lanzamiento.jpg", "og-servicio.jpg"]], ["db", ["001.sql"]]]) {
       const p = path.join(directorio, dir);
       fs.mkdirSync(p, { recursive: true });
       for (const nombre of nombres) fs.writeFileSync(path.join(p, nombre), "");

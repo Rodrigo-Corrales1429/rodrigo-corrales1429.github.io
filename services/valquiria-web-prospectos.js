@@ -2,6 +2,8 @@
 
 const { minimizar, sinTarjetas } = require("../assets/js/pii-comercial.js");
 const { oferta } = require("./valquiria-web");
+const { withTransaction } = require("../db/transaction");
+const { auditarAlta, verificarEscritura } = require("./intereses");
 
 const etiqueta = "VALQUIRIA WEB — NUEVO PROSPECTO";
 const prefijo = etiqueta + "\n";
@@ -50,18 +52,31 @@ function validar(body) {
 
 async function guardar(pool, lead) {
   const datos = [lead.id, lead.nombre, lead.teléfono, lead.correo, lead.resumen];
-  const creado = (await pool.query(`INSERT INTO leads (id, contact_name, contact_phone, contact_email, summary)
-    VALUES ($1, $2, $3, $4, $5) ON CONFLICT (id) DO NOTHING RETURNING id`, datos)).rowCount === 1;
-  if (creado) return { creado };
-  const existente = (await pool.query(`SELECT id FROM leads WHERE id=$1 AND contact_name=$2
-    AND contact_phone IS NOT DISTINCT FROM $3 AND contact_email IS NOT DISTINCT FROM $4 AND summary=$5`, datos)).rowCount === 1;
-  return existente ? { creado: false } : { conflicto: true };
+  return withTransaction(pool, async client => {
+    const creado = (await client.query(`INSERT INTO leads (id, contact_name, contact_phone, contact_email, summary, source)
+      VALUES ($1, $2, $3, $4, $5, 'web') ON CONFLICT (id) DO NOTHING RETURNING id`, datos)).rowCount === 1;
+    if (creado) {
+      await auditarAlta(client, lead.id, "web");
+      return { creado };
+    }
+    const existente = (await client.query(`SELECT id FROM leads WHERE id=$1 AND contact_name=$2
+      AND contact_phone IS NOT DISTINCT FROM $3 AND contact_email IS NOT DISTINCT FROM $4 AND summary=$5 AND source='web'`, datos)).rowCount === 1;
+    return existente ? { creado: false } : { conflicto: true };
+  });
 }
 
 async function listar(pool) {
   const { rows } = await pool.query(`SELECT id, contact_name, contact_phone, contact_email, summary, state, created_at
-    FROM leads WHERE starts_with(summary, $1) ORDER BY created_at DESC, id DESC LIMIT 50`, [prefijo]);
-  return rows.map(({ summary, ...datos }) => ({ ...datos, ...JSON.parse(summary.slice(prefijo.length)) }));
+    FROM leads WHERE source='web' ORDER BY created_at DESC, id DESC LIMIT 50`);
+  return rows.map(({ summary, ...datos }) => {
+    try {
+      if (summary.startsWith(prefijo)) {
+        const { negocio, giro, descripcion, paquete, consentimiento } = JSON.parse(summary.slice(prefijo.length));
+        return { ...datos, negocio, giro, descripcion, paquete, consentimiento };
+      }
+    } catch { /* La fila histórica sigue visible para revisión. */ }
+    return { ...datos, descripcion: "Resumen histórico pendiente de revisión." };
+  });
 }
 
 function abrirBandeja(url) {
@@ -71,13 +86,15 @@ function abrirBandeja(url) {
   const pool = createPool({
     url: prueba ? testDatabaseUrl() : url,
     tls: process.env.VALQUIRIA_WEB_DATABASE_TLS ?? process.env.DATABASE_TLS,
-    caFile: process.env.VALQUIRIA_WEB_DATABASE_CA_FILE ?? process.env.DATABASE_CA_FILE
+    caFile: process.env.VALQUIRIA_WEB_DATABASE_CA_FILE ?? process.env.DATABASE_CA_FILE,
+    poolMax: 2
   });
   async function destinoVerificado() {
     if (prueba) await assertDisposableTestDatabase(pool);
     return pool;
   }
   return {
+    ready: async () => verificarEscritura(await destinoVerificado()),
     guardarProspectoWeb: async lead => guardar(await destinoVerificado(), lead),
     listarProspectosWeb: async () => listar(await destinoVerificado()),
     close: () => pool.end()

@@ -10,12 +10,15 @@ function textoTurno(turno) {
 function separarTurno(historial, entrada) {
   const usuarios = historial.filter(m => m.role === "user");
   const actual = usuarios.at(-1);
-  const anterior = usuarios.at(-2);
   if (!actual) return null;
-  const contexto = entrada === "valquiria-web" || (anterior && esConsulta(textoTurno(anterior)));
+  const previos = usuarios.slice(-5, -1).map(textoTurno);
+  const inicioWeb = previos.findLastIndex(texto => esConsulta(texto));
+  const contexto = entrada === "valquiria-web" || inicioWeb >= 0;
   const consulta = separar(textoTurno(actual), contexto);
   if (!consulta) return null;
-  return { ...consulta, actual, anterior: anterior ? textoTurno(anterior) : "" };
+  const anterioresWeb = contexto ? previos.slice(Math.max(inicioWeb, 0))
+    .map(texto => separar(texto, true)?.web).filter(Boolean).reverse() : [];
+  return { ...consulta, actual, anterior: anterioresWeb.join("\n") };
 }
 
 function recomendación(q, contexto) {
@@ -24,7 +27,11 @@ function recomendación(q, contexto) {
   if (/\b(?:catalogo digital|fichas de producto|distribuidor|fabricante|hasta 30 productos)\b/.test(q)) return "business";
   if (/\b(?:consultorio|despacho|galeria|formulario|seo|cinco paginas|5 paginas)\b/.test(q)) return "professional";
   if (/\b(?:emprendedor|comercio pequeno|presupuesto ajustado|una sola pagina|una pagina sencilla|tarjeta digital|pequeno comercio|solo (?:horario|ubicacion)|economica|basica)\b/.test(q)) return "express";
-  return contexto && contexto !== q ? recomendación(contexto, "") : null;
+  for (const anterior of contexto.split("\n").filter(Boolean)) {
+    const paquete = recomendación(anterior, "");
+    if (paquete) return paquete;
+  }
+  return null;
 }
 
 function describir(plan) {

@@ -30,7 +30,8 @@ function verificarPublicacion(destino) {
   }
   recorrer(destino, []);
   const faltantes = ["index.html", "catalogo/index.html", "ia/web/index.html", "sitemap.xml", "assets/js/catalogo-datos.js",
-    "assets/vq-web/og-lanzamiento.jpg", "assets/vq-web/og-servicio.jpg"]
+    "assets/js/valquiria-web.js", "assets/css/valquiria-web.css", "assets/vq-web/isotipo-90.png",
+    "assets/vq-web/plataforma-portada-720.jpg", "assets/vq-web/og-lanzamiento.jpg", "assets/vq-web/og-servicio.jpg"]
     .filter(nombre => !fs.existsSync(path.join(destino, nombre)));
   return { rechazados, faltantes, archivos };
 }

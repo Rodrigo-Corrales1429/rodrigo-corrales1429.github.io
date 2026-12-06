@@ -53,9 +53,9 @@ function pintarOferta(oferta) {
   for (const pregunta of document.querySelectorAll('[data-faq-campana]')) pregunta.hidden = !oferta.activa;
 
   // Una consulta posterior fallida no descarta los datos que la persona esté editando.
+  disponibilidad.hidden = oferta.formulario;
   if (!oferta.formulario && formulario.contains(document.activeElement)) return;
   formulario.hidden = !oferta.formulario;
-  disponibilidad.hidden = oferta.formulario;
 }
 
 function retirarPromoción() {
@@ -84,6 +84,7 @@ async function actualizarOferta() {
   } catch {
     // El envío no depende de esta consulta si el formulario ya se habilitó.
     if (promocional || !document.querySelector('[data-promoción]').hidden) retirarPromoción();
+    disponibilidad.hidden = false;
     if (++reintentosOferta <= 3) setTimeout(actualizarOferta, 4000 * reintentosOferta);
   } finally {
     consultaEnCurso = false;

@@ -392,7 +392,6 @@ async function main() {
       ["T20", "¿Quieres que vacíe tu carrito o sólo quite los endo?"],
       ["T21", "¿Quieres que lo agregue a tu carrito?"],
       ["T22", "¿Quieres que ajuste la estimación a 50 piezas?"],
-      ["T23", "El envío quedó en $135 para tu pedido."],
       ["T24", "Cuando lo retire de la paquetería..."],
       ["T25", "Puede que cambie el costo si modificas el pedido."]
     ];
@@ -443,8 +442,6 @@ async function main() {
 
     const frasesDeOtrosDominios = [
       ["T32", "Quité el acabado brillante de la estimación 3D."],
-      ["T33", "Agregué tus datos de contacto para el especialista."],
-      ["T34", "Saqué la cuenta: con envío te sale en $1,397."],
       ["T35", "Eliminé la tapa de PET de la propuesta de empaque."],
       ["T36", "Agregué a la propuesta de IA un módulo nuevo."]
     ];
@@ -455,6 +452,20 @@ async function main() {
         afirmar(!accionCarrito(r), "inventó una acción de carrito");
         afirmar((r.cuerpo.meta?.herramientas || []).length === 0, "ejecutó una herramienta");
         afirmar((llamadas.get(escenario) || 0) === 1, "hizo llamadas extra al proveedor");
+      });
+    }
+
+    for (const [escenario, frase, esperado] of [
+      ["T23", "El envío quedó en $135 para tu pedido.", /código postal/],
+      ["T33", "Agregué tus datos de contacto para el especialista.", /No pude confirmar el registro/],
+      ["T34", "Saqué la cuenta: con envío te sale en $1,397.", /código postal/]
+    ]) {
+      await prueba(`${escenario} · bloquea la afirmación sin alterar el carrito`, async () => {
+        const r = await pedir(escenario, carritoInicial);
+        afirmar(r.cuerpo.reply !== frase && esperado.test(r.cuerpo.reply), `afirmación no verificada: ${r.cuerpo.reply}`);
+        afirmar(!accionCarrito(r), "inventó una acción de carrito");
+        afirmar((r.cuerpo.meta?.herramientas || []).length === 0 && llamadas.get(escenario) === 1,
+          "ejecutó herramientas o llamadas adicionales");
       });
     }
 
