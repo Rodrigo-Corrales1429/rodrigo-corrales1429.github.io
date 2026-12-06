@@ -63,6 +63,12 @@ const respuestaTools = llamadasTool => ({
   }]
 });
 
+const partesFirmadas = [
+  { text: "Contexto de la consulta", thoughtSignature: "Y29udGV4dG8=" },
+  { functionCall: { id: "fn-ia", name: "consultar_division", args: { tema: "ia" } }, thoughtSignature: "ZmlybWEtc2ludGV0aWNh" },
+  { functionCall: { id: "fn-empresa", name: "consultar_division", args: { tema: "empresa" } } }
+];
+
 function guion(escenario, turno) {
   switch (escenario) {
     case "T1":
@@ -213,6 +219,9 @@ function guion(escenario, turno) {
     case "T52": return respuestaTexto("Quité la tapa de PET de tu pedido de empaques.");
     case "T53": return respuestaTexto("Agregué un módulo nuevo al pedido de IA.");
     case "T54": return respuestaTexto("Eliminé el acabado brillante de la orden 3D.");
+    case "T55": return turno === 1
+      ? { candidates: [{ content: { role: "model", parts: partesFirmadas }, finishReason: "STOP" }] }
+      : respuestaTexto("Podemos empezar por revisar el proceso y sus responsables.");
     default:
       return respuestaTexto("Respuesta neutral.");
   }
@@ -231,6 +240,20 @@ const geminiFalso = http.createServer((req, res) => {
     const escenario = (JSON.stringify(contenidos).match(/#(T\d+)/) || [])[1] || "otro";
     const turno = (llamadas.get(escenario) || 0) + 1;
     llamadas.set(escenario, turno);
+    if (escenario === "T55" && turno === 2) {
+      const modelo = contenidos.at(-2)?.parts || [];
+      const resultados = (contenidos.at(-1)?.parts || []).map(p => p.functionResponse);
+      const conservadas = modelo.length === 3 && modelo[0].text === partesFirmadas[0].text &&
+        modelo[0].thoughtSignature === partesFirmadas[0].thoughtSignature &&
+        modelo[1].thoughtSignature === partesFirmadas[1].thoughtSignature &&
+        modelo[1].functionCall?.id === "fn-ia" && modelo[2].functionCall?.id === "fn-empresa";
+      const vinculadas = resultados.length === 2 && resultados[0]?.id === "fn-ia" && resultados[1]?.id === "fn-empresa";
+      if (!conservadas || !vinculadas) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: { code: 400, message: "Continuidad de herramienta incompleta" } }));
+        return;
+      }
+    }
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(JSON.stringify(guion(escenario, turno)));
   });
@@ -570,6 +593,12 @@ async function main() {
     }
 
     const aliasCanonicos = [...new Set(Object.values(ALIAS).flat())];
+    await prueba("T55 · Gemini recibe las partes firmadas y sus resultados en orden", async () => {
+      const r = await pedir("T55");
+      afirmar(r.cuerpo.reply === "Podemos empezar por revisar el proceso y sus responsables.", r.cuerpo.reply);
+      afirmar(r.cuerpo.meta?.herramientas?.length === 2 && llamadas.get("T55") === 2, "no completó una única ronda de dos herramientas");
+      afirmar(!JSON.stringify(r.cuerpo).includes(partesFirmadas[1].thoughtSignature), "la firma privada llegó al cliente");
+    });
     await prueba(`vocabulario · ${aliasCanonicos.length} alias, SKU y nombres canónicos dan contexto`, async () => {
       const referenciasCatalogo = getCatalogoActivo()
         .flatMap(producto => [producto.sku, producto.nombre]);

@@ -975,7 +975,7 @@ function extraerTexto(response) {
     return response.text;
   }
   const partes = response?.candidates?.[0]?.content?.parts || [];
-  return partes.map(p => p.text || "").join("").trim();
+  return partes.filter(p => !p.thought).map(p => p.text || "").join("").trim();
 }
 
 function extraerFunctionCalls(response) {
@@ -1136,9 +1136,14 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
     const functionCalls = extraerFunctionCalls(response);
 
     if (functionCalls.length > 0) {
+      const partesDelModelo = response?.candidates?.[0]?.content?.parts;
       contents.push({
         role: "model",
-        parts: functionCalls.map(fc => ({ functionCall: fc }))
+        // Gemini valida las firmas opacas en las partes y posiciones originales.
+        // Estas partes pertenecen al proveedor y no viajan al navegador.
+        parts: Array.isArray(partesDelModelo) && partesDelModelo.some(p => p?.functionCall)
+          ? partesDelModelo
+          : functionCalls.map(fc => ({ functionCall: fc }))
       });
 
       const partesRespuesta = [];
@@ -1187,7 +1192,8 @@ async function correrConversacion(historialInicial, contextoSesion = "", carrito
         }
 
         partesRespuesta.push({
-          functionResponse: { name: fc.name, response: resultado }
+          functionResponse: { name: fc.name, response: resultado,
+            ...(typeof fc.id === "string" && fc.id ? { id: fc.id } : {}) }
         });
       }
 
