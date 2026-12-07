@@ -650,6 +650,13 @@ async function main() {
         afirmar(redactar(texto).texto === texto, texto);
       }
     });
+    await prueba("plazos · conserva asesoría sobre seguimiento y verifica promesas de entrega", async () => {
+      const consejo = "Para quienes llegan por WhatsApp, registra cuándo recibes la consulta y revisa si la respuesta sale en 24 horas.";
+      const respuesta = texto => resolverSalidaAsesor({ texto }).texto;
+      afirmar(respuesta(consejo) === consejo, "confundió el proceso del cliente con un envío");
+      afirmar(/código postal/.test(respuesta("Tu pedido llega en 3 días.")), "dejó pasar una fecha de envío");
+      afirmar(/revisar el alcance/.test(respuesta("Entregamos el prototipo mañana.")), "dejó pasar un plazo de proyecto");
+    });
     await prueba(`vocabulario · ${aliasCanonicos.length} alias, SKU y nombres canónicos dan contexto`, async () => {
       const referenciasCatalogo = getCatalogoActivo()
         .flatMap(producto => [producto.sku, producto.nombre]);

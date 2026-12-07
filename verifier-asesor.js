@@ -437,16 +437,27 @@ function resolverSalidaAsesor({ texto, evidenciasMutacion, resultadosHerramienta
       reescrita: true, motivo: "retorno-sin-evidencia" };
   }
   const dinero = /(?:\$\s*\d|\b\d[\d,.]*\s*(?:mxn|pesos)\b|\b(?:cuesta|costara|pagarias|son)\s+\d+\b|\b(?:gratis|sin costo)\b|\bdescuento\b[^.!?\n]{0,30}\d+\s*%)/;
-  const fechaEntrega = /\b(?:llega\w*|entreg\w*|recib\w*|arriba\w*)\b[^.!?\n]{0,45}\b(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d+\s*(?:a\s*\d+\s*)?(?:dias|horas|semanas)|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))\b/;
+  const plazo = /\b(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d+\s*(?:a\s*\d+\s*)?(?:dias|horas|semanas)|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))\b/;
+  const promesaEnvío = /(?:^\s*(?:llega(?:ra)?|arriba(?:ra)?)|\b(?:(?:tu|el|la) (?:pedido|paquete|envio|compra) (?:te )?(?:llega\w*|arriba\w*|se entreg\w*)|(?:te|lo) (?:llega(?:ra)?|envi(?:o|aremos|are))|recibiras (?:tu |el )?(?:pedido|paquete|envio)))\b/;
+  const promesaEntrega = /\b(?:entregaremos|entregamos|entregare|te (?:entrego|entregan|entregaran)|se entreg(?:a|ara|aran)|(?:estara|estaran) list[oa]s?)\b/;
+  const oraciones = comercial.split(/[.!?\n]/);
+  const afirmaPlazo = (oración, patrón) => {
+    const afirmación = patrón.exec(oración);
+    return afirmación && plazo.test(oración.slice(afirmación.index + afirmación[0].length, afirmación.index + afirmación[0].length + 45)) &&
+      !contextoNoAfirmativo(oración, afirmación.index);
+  };
   const stock = /\b(?:en stock|agotad[oa]s?|en existencia|disponibl\w*\s+para\s+envio|(?:tenemos|quedan?)\s+\d+\s+(?:unidades|piezas|kits))\b/;
-  const envíoSinEvidencia = fechaEntrega.test(comercial) ||
+  const envíoSinEvidencia = oraciones.some(oración => afirmaPlazo(oración, promesaEnvío)) ||
     dinero.test(comercial) && /\b(?:envio|paqueteria|flete|porte)\b/.test(comercial);
-  if (envíoSinEvidencia || dinero.test(comercial) || stock.test(comercial)) {
+  const entregaSinEvidencia = oraciones.some(oración => afirmaPlazo(oración, promesaEntrega));
+  if (envíoSinEvidencia || entregaSinEvidencia || dinero.test(comercial) || stock.test(comercial)) {
     const autorizado = resumenComercial(herramientas, evidencias);
     const aclaración = envíoSinEvidencia
       ? "Para confirmar el costo y el plazo de envío necesito tu código postal de 5 dígitos y los productos del pedido."
-      : "Puedo verificar el precio y la disponibilidad al identificar el producto y la cantidad.";
-    return { texto: [autorizado, envíoSinEvidencia || !autorizado ? aclaración : "", registroFallido].filter(Boolean).join("\n\n"),
+      : entregaSinEvidencia
+        ? "El plazo del proyecto se confirma después de revisar el alcance y la disponibilidad."
+        : "Puedo verificar el precio y la disponibilidad al identificar el producto y la cantidad.";
+    return { texto: [autorizado, envíoSinEvidencia || entregaSinEvidencia || !autorizado ? aclaración : "", registroFallido].filter(Boolean).join("\n\n"),
       reescrita: true, motivo: "dato-comercial-desde-evidencia" };
   }
 
