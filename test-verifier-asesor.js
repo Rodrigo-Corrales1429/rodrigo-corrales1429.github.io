@@ -12,7 +12,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 const { getCatalogoActivo } = require("./catalog.js");
 const { ALIAS } = require("./resolver-productos.js");
-const { detectarClaimsMutacion } = require("./verifier-asesor.js");
+const { detectarClaimsMutacion, resolverSalidaAsesor } = require("./verifier-asesor.js");
 
 const PUERTO_GEMINI = 4741;
 const PUERTO_APP = 4742;
@@ -222,6 +222,17 @@ function guion(escenario, turno) {
     case "T55": return turno === 1
       ? { candidates: [{ content: { role: "model", parts: partesFirmadas }, finishReason: "STOP" }] }
       : respuestaTexto("Podemos empezar por revisar el proceso y sus responsables.");
+    case "T56": return respuestaTool("consultar_division", { tema: "3d" });
+    case "T57": return turno === 1 ? respuestaTool("consultar_division", { tema: "ia" })
+      : respuestaTexto("Midamos los tiempos del proceso. El sistema se paga solo.");
+    case "T58": return turno === 1 ? respuestaTool("consultar_division", { tema: "dental_os" })
+      : respuestaTexto("");
+    case "T59": return turno === 1 ? respuestaTools([
+      { name: "consultar_division", args: { tema: "lux" } },
+      { name: "registrar_interes", args: { division: "lux", resumen: "Breve" } }
+    ]) : respuestaTexto("Registré tu solicitud.");
+    case "T60": return turno === 1 ? respuestaTool("consultar_division", { tema: "ia" })
+      : respuestaTexto("Empezaría por medir cuántas confirmaciones se pierden por sucursal.");
     default:
       return respuestaTexto("Respuesta neutral.");
   }
@@ -240,6 +251,11 @@ const geminiFalso = http.createServer((req, res) => {
     const escenario = (JSON.stringify(contenidos).match(/#(T\d+)/) || [])[1] || "otro";
     const turno = (llamadas.get(escenario) || 0) + 1;
     llamadas.set(escenario, turno);
+    if ((escenario === "T56" && turno > 1) || (escenario === "T60" && turno === 2)) {
+      res.writeHead(503, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: { code: 503, status: "UNAVAILABLE" } }));
+      return;
+    }
     if (escenario === "T55" && turno === 2) {
       const modelo = contenidos.at(-2)?.parts || [];
       const resultados = (contenidos.at(-1)?.parts || []).map(p => p.functionResponse);
@@ -598,6 +614,41 @@ async function main() {
       afirmar(r.cuerpo.reply === "Podemos empezar por revisar el proceso y sus responsables.", r.cuerpo.reply);
       afirmar(r.cuerpo.meta?.herramientas?.length === 2 && llamadas.get("T55") === 2, "no completó una única ronda de dos herramientas");
       afirmar(!JSON.stringify(r.cuerpo).includes(partesFirmadas[1].thoughtSignature), "la firma privada llegó al cliente");
+    });
+    await prueba("T56 · tras un 503 de redacción se entrega la ficha 3D consultada", async () => {
+      const r = await pedir("T56");
+      afirmar(r.cuerpo.meta?.herramientas?.includes("consultar_division"), "falta la consulta");
+      afirmar(/Valquiria 3D/.test(r.cuerpo.reply) && /prototipado/i.test(r.cuerpo.reply), r.cuerpo.reply);
+      afirmar(!r.cuerpo.acciones.length && !r.cuerpo.products.length, "acción o tarjeta inesperada");
+    });
+    await prueba("T57 · una ficha de capacidades no acredita retorno económico", async () => {
+      const r = await pedir("T57");
+      afirmar(/Valquiria IA/.test(r.cuerpo.reply) && /costo/i.test(r.cuerpo.reply), r.cuerpo.reply);
+      afirmar(!/se paga sol/i.test(r.cuerpo.reply), "prometió recuperar la inversión");
+    });
+    await prueba("T58 · la ficha de producto conserva nombre y resumen si Gemini no redacta", async () => {
+      const r = await pedir("T58");
+      afirmar(/Valquiria Dental OS.*agenda, pacientes, WhatsApp/s.test(r.cuerpo.reply), r.cuerpo.reply);
+      afirmar(!r.cuerpo.lead && !r.cuerpo.acciones.length, "un resumen ejecutó una acción");
+    });
+    await prueba("T59 · se conserva la ficha de Llum si falla el registro", async () => {
+      const r = await pedir("T59");
+      afirmar(/Valquiria Llum.*iluminación.*No pude confirmar el registro/s.test(r.cuerpo.reply), r.cuerpo.reply);
+      afirmar(!r.cuerpo.lead && !r.cuerpo.acciones.length, "confirmó el registro fallido");
+    });
+    await prueba("T60 · se reintenta el 503 de redacción sin repetir la herramienta", async () => {
+      const r = await pedir("T60");
+      afirmar(r.status === 200 && /confirmaciones se pierden por sucursal/.test(r.cuerpo.reply), r.cuerpo.reply);
+      afirmar(llamadas.get("T60") === 3 && r.cuerpo.meta?.herramientas?.length === 1, "reintento incorrecto");
+    });
+    await prueba("retorno · excluye promesas y conserva preguntas de evaluación", async () => {
+      const redactar = texto => resolverSalidaAsesor({ texto });
+      for (const afirmación of ["Recuperarás tu inversión.", "Va a recuperar el costo.", "Garantizamos la rentabilidad.", "El ROI está garantizado."]) {
+        afirmar(redactar(afirmación).motivo === "retorno-sin-evidencia", afirmación);
+      }
+      for (const texto of ["¿Cuánto necesitas recuperar de la inversión?", "El molde se paga una sola vez.", "No se paga solo."]) {
+        afirmar(redactar(texto).texto === texto, texto);
+      }
     });
     await prueba(`vocabulario · ${aliasCanonicos.length} alias, SKU y nombres canónicos dan contexto`, async () => {
       const referenciasCatalogo = getCatalogoActivo()

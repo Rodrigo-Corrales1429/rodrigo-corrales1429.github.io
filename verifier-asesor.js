@@ -347,6 +347,14 @@ function respuestaContextual(resultadosHerramientas) {
     "contexto se conservan sin cambios; puedes continuar con tu solicitud.";
 }
 
+function resumirFichaConsultada(contenido) {
+  const nombre = contenido?.titulo || contenido?.nombre;
+  const descripción = contenido?.que_es || contenido?.una_linea;
+  if (!nombre || typeof descripción !== "string") return "";
+  const pregunta = contenido.preguntas_de_calificacion?.[0];
+  return [`${nombre}. ${descripción}`, pregunta].filter(Boolean).join("\n\n");
+}
+
 function resumenComercial(herramientas, evidencias) {
   const mutación = respuestaDeterministaMutacion(evidencias);
   const resúmenes = mutación ? [mutación] : [];
@@ -380,8 +388,11 @@ function resumenComercial(herramientas, evidencias) {
       resúmenes.push(partes.join(" "));
     }
   }
-  const división = resultados.get("consultar_division")?.contenido;
-  if (división?.titulo && typeof división.una_linea === "string") resúmenes.push(`${división.titulo}. ${división.una_linea}`);
+  const fichas = herramientas
+    .filter(r => r?.nombre === "consultar_division" && r.resultado?.ok === true)
+    .map(r => resumirFichaConsultada(r.resultado.contenido))
+    .filter(Boolean);
+  resúmenes.push(...new Set(fichas));
   const interés = resultados.get("registrar_interes");
   if (interés?.folio) resúmenes.push(`Interés registrado con folio ${interés.folio}.`);
   return resúmenes.join("\n\n");
@@ -406,6 +417,25 @@ function resolverSalidaAsesor({ texto, evidenciasMutacion, resultadosHerramienta
   }
 
   const comercial = normalizarContexto(limpio).replace(/[*_`]/g, "");
+  // Una ficha respalda capacidades. El retorno depende de la operación del cliente.
+  const promesaRetorno = [
+    /\bse (?:paga|pagara|amortiza|amortizara) (?:por si mism[oa]|sol[oa])\b/,
+    /\b(?:recupera(?:ras?|remos|ran)?|recuperari(?:a|as|an)|amortiza(?:ras?|remos|ran)?)\s+(?:(?:toda|todo|el total de)\s+)?(?:la|tu|su|el)\s+(?:inversion|costo|capital)\b/,
+    /\b(?:vas a|va a|vamos a) (?:recuperar|amortizar) (?:la|tu|su|el) (?:inversion|costo|capital)\b/,
+    /\b(?:garantiz\w*|asegur\w*)\b[^.!?\n]{0,65}\b(?:rentabilidad|retorno|roi|recuperacion de (?:la |tu )?inversion)\b/,
+    /\b(?:sera|es|resultara) (?:muy |altamente )?rentable\b/,
+    /\b(?:obtendras|tendras|generara) (?:un |una )?(?:retorno|roi|rentabilidad) (?:positiv[oa]|de\s+\d+)\b/,
+    /\b(?:retorno|roi|rentabilidad)\b[^.!?\n]{0,30}\bgarantizad[oa]\b/
+  ].some(patrón => {
+    const coincidencia = patrón.exec(comercial);
+    return coincidencia && !contextoNoAfirmativo(comercial, coincidencia.index);
+  });
+  if (promesaRetorno) {
+    const autorizado = resumenComercial(herramientas, evidencias);
+    const medición = "Para evaluar si te conviene, primero necesitamos medir el proceso actual, estimar el costo y comparar los resultados de un piloto.";
+    return { texto: [autorizado, medición, registroFallido].filter(Boolean).join("\n\n"),
+      reescrita: true, motivo: "retorno-sin-evidencia" };
+  }
   const dinero = /(?:\$\s*\d|\b\d[\d,.]*\s*(?:mxn|pesos)\b|\b(?:cuesta|costara|pagarias|son)\s+\d+\b|\b(?:gratis|sin costo)\b|\bdescuento\b[^.!?\n]{0,30}\d+\s*%)/;
   const fechaEntrega = /\b(?:llega\w*|entreg\w*|recib\w*|arriba\w*)\b[^.!?\n]{0,45}\b(?:hoy|manana|lunes|martes|miercoles|jueves|viernes|sabado|domingo|\d+\s*(?:a\s*\d+\s*)?(?:dias|horas|semanas)|\d{1,2}\s+de\s+(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|octubre|noviembre|diciembre))\b/;
   const stock = /\b(?:en stock|agotad[oa]s?|en existencia|disponibl\w*\s+para\s+envio|(?:tenemos|quedan?)\s+\d+\s+(?:unidades|piezas|kits))\b/;

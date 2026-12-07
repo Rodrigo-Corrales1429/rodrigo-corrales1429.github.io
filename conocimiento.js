@@ -309,8 +309,8 @@ const DIVISIONES = {
       nombre: "Valquiria Dental OS",
       una_linea:
         "El sistema operativo inteligente del consultorio dental: agenda, " +
-        "pacientes, WhatsApp y un asistente de IA que recupera el dinero que " +
-        "hoy se pierde en citas caídas.",
+        "pacientes, WhatsApp y un asistente de IA para medir y dar seguimiento " +
+        "a las citas caídas.",
       para_quien:
         "Consultorios dentales independientes y clínicas de 1 a 10 dentistas " +
         "en México.",
