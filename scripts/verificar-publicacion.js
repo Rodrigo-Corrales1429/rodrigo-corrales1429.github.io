@@ -2,6 +2,7 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
+const { paginas } = require("./valquiria-web-paginas");
 
 const internos = new Set(["docs", "db", "repositories", "services", "scripts", "e2e",
   "node_modules", "test-results", "playwright-report"]);
@@ -29,8 +30,10 @@ function verificarPublicacion(destino) {
     }
   }
   recorrer(destino, []);
-  const faltantes = ["index.html", "catalogo/index.html", "ia/web/index.html", "sitemap.xml", "assets/js/catalogo-datos.js",
-    "assets/js/valquiria-web.js", "assets/css/valquiria-web.css", "assets/vq-web/isotipo-90.png",
+  const faltantes = ["index.html", "404.html", "catalogo/index.html", "ia/web/index.html", "robots.txt", "sitemap.xml",
+    ...paginas.map(página => `ia/web/${página.segmento}index.html`), "assets/js/catalogo-datos.js",
+    "assets/js/valquiria-web.js", "assets/js/valquiria-web-oferta.js", "assets/js/valquiria-web-guia.js",
+    "assets/css/valquiria-web.css", "assets/vq-web/isotipo-90.png",
     "assets/vq-web/plataforma-portada-720.jpg", "assets/vq-web/og-lanzamiento.jpg", "assets/vq-web/og-servicio.jpg"]
     .filter(nombre => !fs.existsSync(path.join(destino, nombre)));
   return { rechazados, faltantes, archivos };

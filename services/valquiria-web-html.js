@@ -7,16 +7,20 @@ const { oferta, pesos, ruta, campaña, condiciones, preguntas, enlaceWhatsApp } 
 
 const url = "https://valquiriainc.com" + ruta;
 const backend = "https://rodrigo-corrales1429-github-io.onrender.com";
-const title = "Diseño Web Profesional | Valquiria IA México";
-const description = "Diseñamos páginas web profesionales para emprendedores y empresas en México. Dominio incluido por un año, catálogos digitales y asistentes IA.";
+const title = "Diseño de páginas web en Pachuca y México | Valquiria";
+const h1 = "Diseño y desarrollo de páginas web para negocios";
+const description = "Creamos páginas web profesionales, catálogos digitales y asistentes con IA para empresas y emprendedores. Desde Pachuca, Hidalgo, atendemos a todo México.";
 const escape = text => String(text).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const oculto = visible => visible ? "" : " hidden";
 const schema = JSON.stringify({
   "@context": "https://schema.org", "@graph": [
     { "@type": "Service", "@id": url + "#servicio", url, name: "Valquiria Web",
       serviceType: "Diseño web, catálogos digitales e integración de asistentes IA",
-      description, areaServed: { "@type": "Country", name: "México" },
-      provider: { "@type": "Organization", "@id": "https://valquiriainc.com/#organization", name: "Valquiria Inc." } },
+      description, areaServed: [
+        { "@type": "City", name: "Pachuca de Soto" },
+        { "@type": "State", name: "Hidalgo" },
+        { "@type": "Country", name: "México" }
+      ], provider: { "@id": "https://valquiriainc.com/#organization" } },
     { "@type": "BreadcrumbList", itemListElement: [
       { "@type": "ListItem", position: 1, name: "Valquiria Inc.", item: "https://valquiriainc.com/" },
       { "@type": "ListItem", position: 2, name: "Valquiria IA", item: "https://valquiriainc.com/ia/" },
@@ -74,7 +78,7 @@ function comparación(planes, público) {
   const todos = texto => [texto, texto, texto, texto, aMedida];
   const filas = [
     ["Tarifa regular 2027", planes.map(p => (p.id === "enterprise" ? "Desde " : "") + pesos(p.regular))],
-    ["Precio especial de lanzamiento", público.planes.map(p => p.promocional || (p.id === "enterprise" ? "Sin promoción" : "Sin promoción vigente"))],
+    ["Precio especial de lanzamiento", público.planes.map(p => p.promocional || "—")],
     ["Páginas", planes.map(p => p.páginas)],
     ["Personalización", ["Identidad del negocio", "Diseño profesional", "Acabados premium", "Arquitectura multidivisión", "Arquitectura a medida"]],
     ["Adaptación móvil", ["Incluida", "Incluida", "Incluida", "Incluida", "Incluida"]],
@@ -88,36 +92,36 @@ function comparación(planes, público) {
     ["Funciones avanzadas", ["Adicionales", "Adicionales", "Adicionales", "Adicionales", aMedida]]
   ];
   return `<table role="table"><caption>Alcance y tarifas de los cinco paquetes.</caption><thead><tr><th scope="col">Característica</th>${planes.map(p => `<th scope="col">${p.nombre}</th>`).join("")}</tr></thead><tbody>
-    ${filas.map(([nombre, valores], fila) => `<tr role="row"><th scope="row" role="rowheader">${nombre}</th>${valores.map((valor, i) =>
+    ${filas.map(([nombre, valores], fila) => `<tr role="row"${fila === 1 ? " data-fila-promoción" + oculto(público.activa) : ""}><th scope="row" role="rowheader">${nombre}</th>${valores.map((valor, i) =>
       `<td role="cell"><span class="mobile-label" aria-hidden="true">${planes[i].nombre}</span><span${fila === 1 ? ` data-comparar="${planes[i].id}"` : ""}>${escape(valor)}</span></td>`).join("")}</tr>`).join("\n")}
   </tbody></table>`;
 }
 
 function faq(activa) {
   const filas = [
-    ["¿Por qué los precios son tan bajos durante diciembre?", "Son tarifas extraordinarias de lanzamiento para acercar la tecnología profesional a emprendedores y empresas que desean comenzar 2027 con presencia digital.", true],
-    ["¿Cuándo termina la promoción?", `El ${campaña.fechaVisible} en horario de Ciudad de México, o antes si se agota la capacidad de producción disponible.`, true],
-    ["¿Qué pasa después de diciembre?", "A partir de enero de 2027 aplican las tarifas regulares anunciadas. Las cotizaciones aceptadas con anticipo conservan lo acordado.", true],
+    ["¿Cómo se confirma una promoción?", "Las tarjetas muestran la tarifa regular. Cuando el servicio confirma una promoción, verás también el precio especial y su vigencia. La tarifa se confirma al acordar el alcance."],
+    ["¿Cuándo termina la promoción?", activa ? `Tarifas especiales hasta el ${campaña.fechaVisible}. Cupos limitados, sujetos a disponibilidad.` : "", true],
     ["¿Tengo que pagar mensualidades?", condiciones.recurrentes],
     ["¿Qué sucede después del primer año?", "El dominio y el alojamiento se renuevan según las condiciones y tarifas informadas al cliente."],
     ["¿La inteligencia artificial está incluida?", `Corporate incluye la integración de un asistente personalizado dentro del alcance acordado. ${condiciones.externos}`],
+    ["¿Cuándo me conviene empezar sin inteligencia artificial?", "Si tus clientes sólo necesitan encontrar tu horario, ubicación, servicios y WhatsApp, empieza con una página clara. Un asistente puede aportar valor cuando las preguntas se repiten y ya tienes respuestas y criterios para pasar la conversación a una persona."],
     ["¿Puedo tener una plataforma como Valquiria Inc.?", "Sí. Las funcionalidades avanzadas corresponden a desarrollos Enterprise o a módulos cotizados adicionalmente."],
     ["¿Puedo vender productos y recibir pagos en línea?", "Sí. El comercio electrónico y la integración de pagos requieren cotización adicional."],
     ["¿Necesito conocimientos técnicos?", "Valquiria se encarga del desarrollo y la implementación."],
     ["¿Puedo ver cómo quedaría mi página antes de contratar?", condiciones.propuesta],
     ["¿La página será mía?", condiciones.alcance]
   ];
-  return filas.map(([q, a, campaña]) => `<details${campaña ? " data-faq-campana" : ""}${oculto(!campaña || activa)}><summary>${escape(q)}</summary><p>${escape(a)}</p></details>`).join("\n");
+  return filas.map(([q, a, esTemporal]) => `<details${esTemporal ? " data-faq-campana" : ""}${oculto(!esTemporal || activa)}><summary>${escape(q)}</summary><p${esTemporal ? " data-faq-vigencia" : ""}>${escape(a)}</p></details>`).join("\n");
 }
 
 function render(actual = oferta(), formulario = false, mismoOrigen = false) {
   const público = presentarOferta(actual, formulario);
   const valores = {
     SAME_ORIGIN: mismoOrigen ? ' data-web-api="mismo-origen"' : "",
-    CSP: csp, TITLE: escape(público.title), DESCRIPTION: escape(description),
-    IMAGE: `https://valquiriainc.com/assets/vq-web/og-${actual.activa ? "lanzamiento" : "servicio"}.jpg`,
-    IMAGE_ALT: escape(`Valquiria Web. ${público.concepto}${actual.activa ? " " + público.desde + "." : ""}`),
-    SCHEMA: schema, EYEBROW: escape(público.etiqueta), HERO: escape(público.concepto), FROM: escape(público.desde),
+    CSP: csp, TITLE: escape(title), DESCRIPTION: escape(description),
+    IMAGE: "https://valquiriainc.com/assets/vq-web/og-servicio.jpg", IMAGE_ALT: "Valquiria Web. Diseño web profesional en México.",
+    SCHEMA: schema, EYEBROW: escape(público.etiqueta), HERO: escape(h1), FROM: escape(público.desde),
+    PRICE_LABEL: actual.activa ? "Precio especial de lanzamiento" : "Tarifa regular de referencia",
     HIDDEN: oculto(actual.activa), PROMO: escape(público.promoción), URGENCY: escape(público.vigencia),
     PLANS: actual.planes.slice(0, 4).map((p, i) => ficha(p, público.planes[i])).join("\n"),
     ENTERPRISE: enterprise(actual.planes.at(-1), público.planes.at(-1)),

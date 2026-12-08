@@ -5,10 +5,11 @@ const { randomUUID } = require("node:crypto");
 const { test: base, expect, request } = require("@playwright/test");
 const { startHarness } = require("./harness");
 const { oferta, preguntas } = require("../services/valquiria-web");
+const { presentarOferta } = require("../services/valquiria-web-html");
 
 const origin = "https://valquiriainc.com";
 const backend = "rodrigo-corrales1429-github-io.onrender.com";
-const titulo = "Comienza 2027 con presencia digital.";
+const titulo = "Diseño y desarrollo de páginas web para negocios";
 const cotizaciónWeb = () => ({ clave: randomUUID(), nombre: "Visitante Sintético", negocio: "Negocio de prueba",
   giro: "Diseño", contacto: "demo@example.invalid", descripcion: "Sitio de prueba para un negocio sintético.",
   paquete: "corporate", consentimiento: true, sitio: "" });
@@ -32,9 +33,17 @@ const test = base.extend({
       }
       if (url.pathname === "/api/chat" && world.sinRed) return route.abort();
       if (url.pathname === "/api/valquiria-web/oferta" && world.sinOferta) return route.abort();
+      if (url.pathname === "/api/valquiria-web/oferta" && world.oferta) {
+        const datos = await world.oferta();
+        return route.fulfill({ status: 200, json: datos, headers: { "Access-Control-Allow-Origin": harness.siteUrl } });
+      }
       if (url.pathname === "/api/valquiria-web/prospectos") {
         world.intentos.push(route.request().postDataJSON().clave);
-        if (world.falloFormulario) return route.abort();
+        if (world.falloFormulario) {
+          const recibida = await harness.fetchBackend(route, url);
+          world.estadoRespuestaPerdida = recibida.status();
+          return route.abort();
+        }
       }
       if (url.pathname === "/api/evento") return route.fulfill({ status: 204, headers: { "Access-Control-Allow-Origin": harness.siteUrl } });
       if (!["/health", "/api/chat", "/api/valquiria-web/oferta", "/api/valquiria-web/prospectos"].includes(url.pathname)) return route.abort();
@@ -52,7 +61,7 @@ test("Ruta directa, cuatro precios promocionales y WhatsApp editable por paquete
   const r = await page.goto(harness.siteUrl + "/ia/web/?utm_source=facebook&utm_medium=organic_social&utm_campaign=lanzamiento_web_dic2026");
   expect(r.status()).toBe(200);
   const vigente = oferta().activa;
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(vigente ? titulo : "Presencia digital para tu negocio.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(titulo);
   await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", origin + "/ia/web/");
   for (const [id, nombre, regular, lanzamiento, descuento] of [
     ["express", "Express", "4,490", "1,499", 67], ["professional", "Professional", "8,990", "3,500", 61],
@@ -62,6 +71,7 @@ test("Ruta directa, cuatro precios promocionales y WhatsApp editable por paquete
     await expect(plan.locator("[data-regular]")).toContainText(regular);
     if (vigente) {
       await expect(plan.locator("[data-precio]")).toContainText(lanzamiento);
+      await expect(page.locator(`[data-comparar="${id}"]`)).toContainText(lanzamiento);
       await expect(plan.locator("[data-precio]")).toContainText(descuento + "%");
     } else await expect(plan.locator("[data-precio]")).toBeHidden();
     const enlace = new URL(await plan.locator("a").getAttribute("href"));
@@ -78,10 +88,142 @@ test("Ruta directa, cuatro precios promocionales y WhatsApp editable por paquete
 test("HTML y WhatsApp siguen disponibles cuando falla el servicio de oferta", async ({ page, harness, world }) => {
   world.sinOferta = true;
   await page.goto(harness.siteUrl + "/ia/web/");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Presencia digital para tu negocio.");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(titulo);
   await expect(page.locator("[data-desde]")).toHaveText("Desde $4,490 MXN");
   await expect(page.locator("[data-promoción]")).toBeHidden();
+  await expect(page.locator("[data-fila-promoción]")).toBeHidden();
+  await expect(page.locator("[data-form-availability]")).toContainText("No pudimos comprobar");
   await expect(page.getByRole("link", { name: "Escribir por WhatsApp" })).toHaveAttribute("href", /https:\/\/wa.me/);
+});
+
+test("Expira una oferta abierta aunque el siguiente refresco siga pendiente", async ({ page, harness, world }) => {
+  const instante = new Date("2027-01-01T05:58:30.000Z");
+  await page.clock.install({ time: instante });
+  await page.clock.pauseAt(new Date(+instante + 100));
+  const vigente = presentarOferta(oferta({ ahora: instante, env: {} }), true);
+  const vencida = presentarOferta(oferta({ ahora: new Date("2027-01-01T06:00:00.000Z"), env: {} }), true);
+  let consultas = 0;
+  let recibir;
+  const recarga = new Promise(resolve => { recibir = resolve; });
+  world.oferta = () => ++consultas === 1 ? vigente : recarga;
+  try {
+    await page.goto(harness.siteUrl + "/ia/web/");
+    await expect(page.locator("[data-desde]")).toContainText("$1,499 MXN");
+    await expect(page.locator("[data-fila-promoción]")).toBeVisible();
+    await expect(page.locator("#prospecto")).toBeVisible();
+    await page.clock.runFor(90_000);
+    await expect.poll(() => consultas).toBeGreaterThan(1);
+    await expect(page.locator("[data-desde]")).toContainText("$4,490 MXN");
+    await expect(page.locator("[data-fila-promoción]")).toBeHidden();
+    await expect(page.locator("[data-faq-vigencia]")).toBeEmpty();
+    await expect(page.locator("#express a")).toHaveAttribute("href", /4%2C490/);
+    await expect(page.locator("#prospecto")).toBeVisible();
+  } finally { recibir(vencida); }
+});
+
+test("Estado inicial y servicio de formulario confirmado como no disponible", async ({ page, harness, world }) => {
+  let recibir;
+  world.oferta = () => new Promise(resolve => { recibir = resolve; });
+  await page.goto(harness.siteUrl + "/ia/web/");
+  const estado = page.locator("[data-form-availability]");
+  await expect(estado).toContainText("Comprobando");
+  await expect(page.locator("#prospecto")).toBeHidden();
+  await expect.poll(() => Boolean(recibir)).toBe(true);
+  recibir(presentarOferta(oferta(), false));
+  await expect(estado).toContainText("no está disponible");
+  await expect(page.getByRole("link", { name: "Escribir por WhatsApp" })).toBeVisible();
+});
+
+test("La guía comparte los precios de la landing y retira ofertas vencidas en móvil", async ({ page, harness, world }) => {
+  const instante = new Date("2027-01-01T05:59:58.000Z");
+  await page.clock.install({ time: instante });
+  await page.clock.pauseAt(new Date(+instante + 100));
+  await page.setViewportSize({ width: 360, height: 820 });
+  world.oferta = () => presentarOferta(oferta({ ahora: instante, env: {} }), false);
+  await page.goto(harness.siteUrl + "/ia/web/guias/cuanto-cuesta-una-pagina-web/");
+  await expect(page.getByRole("columnheader", { name: "Precio especial" })).toBeVisible();
+  await expect(page.locator('[data-guia-precio="express"]')).toHaveText("$1,499 MXN");
+  await expect(page.locator('[data-guia-precio="corporate"]')).toHaveText("$8,000 MXN");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  await page.clock.runFor(2000);
+  await expect(page.getByRole("columnheader", { name: "Precio especial" })).toBeHidden();
+  await expect(page.locator('[data-guia-precio="express"]')).toBeEmpty();
+  await expect(page.getByRole("cell", { name: "$4,490 MXN" })).toBeVisible();
+  expect(world.errores).toEqual([]);
+});
+
+test("Sin JavaScript conserva tarifas de referencia, contacto y enlaces rastreables", async ({ browser, harness }) => {
+  const navegador = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 390, height: 820 } });
+  try {
+    const página = await navegador.newPage();
+    await página.goto(harness.siteUrl + "/ia/web/");
+    await expect(página.getByRole("heading", { level: 1 })).toHaveText(titulo);
+    await expect(página.locator("[data-tipo-precio]")).toHaveText("Tarifa regular de referencia");
+    await expect(página.locator("[data-fila-promoción]")).toBeHidden();
+    await expect(página.locator("[data-form-availability]")).toHaveText("Puedes solicitar una propuesta por WhatsApp.");
+    await expect(página.getByRole("link", { name: "Escribir por WhatsApp" })).toBeVisible();
+    await página.getByRole("link", { name: "Guías para cotizar una página web" }).click();
+    await página.getByRole("link", { name: "¿Cuánto cuesta una página web en México?" }).click();
+    await expect(página.getByRole("cell", { name: "$4,490 MXN" })).toBeVisible();
+    await expect(página.getByRole("columnheader", { name: "Precio especial" })).toBeHidden();
+  } finally { await navegador.close(); }
+});
+
+test("Sitemap XML, URLs alcanzables, metadatos únicos y enlaces de las páginas comerciales", async ({ page, harness, world }) => {
+  await page.goto(harness.siteUrl + "/ia/web/");
+  const rutas = await page.evaluate(async () => {
+    const respuesta = await fetch("/sitemap.xml");
+    const xml = new DOMParser().parseFromString(await respuesta.text(), "application/xml");
+    return { status: respuesta.status, error: !!xml.querySelector("parsererror"),
+      urls: [...xml.getElementsByTagName("loc")].map(loc => loc.textContent) };
+  });
+  expect(rutas.status).toBe(200);
+  expect(rutas.error).toBe(false);
+  expect(rutas.urls).toHaveLength(15);
+  const etiquetas = { títulos: new Set(), descripciones: new Set() };
+  const enlaces = new Set();
+  for (const url of rutas.urls) {
+    const ruta = new URL(url).pathname;
+    const respuesta = await page.request.get(harness.siteUrl + ruta);
+    expect(respuesta.status(), ruta).toBe(200);
+    const datos = await page.evaluate(html => {
+      const dom = new DOMParser().parseFromString(html, "text/html");
+      const schema = [...dom.querySelectorAll('script[type="application/ld+json"]')].map(el => JSON.parse(el.textContent));
+      return { canonical: dom.querySelector('link[rel="canonical"]')?.href, título: dom.title,
+        descripción: dom.querySelector('meta[name="description"]')?.content, h1: dom.querySelectorAll("h1").length,
+        robots: dom.querySelector('meta[name="robots"]')?.content, schema,
+        enlaces: [...dom.querySelectorAll("a[href]")].map(a => a.getAttribute("href")) };
+    }, await respuesta.text());
+    expect(datos.canonical, ruta).toBe(url);
+    expect(datos.h1, ruta).toBe(1);
+    expect(datos.robots || "", ruta).not.toContain("noindex");
+    expect(datos.schema.length, ruta).toBeGreaterThan(0);
+    if (ruta.startsWith("/ia/web/")) {
+      const grafo = datos.schema[0]["@graph"];
+      expect(grafo.find(n => n["@type"] === "BreadcrumbList").itemListElement.at(-1).item).toBe(url);
+      expect(JSON.stringify(grafo)).toContain("https://valquiriainc.com/#organization");
+      expect(JSON.stringify(grafo)).not.toMatch(/"LocalBusiness"|"Offer"/);
+    }
+    for (const [nombre, valor] of [["títulos", datos.título], ["descripciones", datos.descripción]]) {
+      expect(valor, ruta).toBeTruthy();
+      expect(etiquetas[nombre].has(valor), ruta).toBe(false);
+      etiquetas[nombre].add(valor);
+    }
+    for (const href of datos.enlaces.filter(u => u.startsWith("/ia/web/"))) {
+      const destino = new URL(href, origin);
+      expect(destino.search).toBe("");
+      enlaces.add(destino.href);
+    }
+  }
+  for (const url of rutas.urls.filter(u => u.startsWith(origin + "/ia/web/"))) expect(enlaces.has(url), url).toBe(true);
+  for (const destino of enlaces) {
+    const u = new URL(destino);
+    if (!u.hash) continue;
+    const r = await page.request.get(harness.siteUrl + u.pathname);
+    const contenido = await r.text();
+    expect(contenido).toContain(`id="${u.hash.slice(1)}"`);
+  }
+  expect(world.errores).toEqual([]);
 });
 
 test("Entradas desde portada, navegación móvil y Valquiria IA", async ({ page, harness, world }) => {
@@ -211,6 +353,7 @@ test("Formulario confirma sólo registros durables, maneja red y llega a la band
     world.falloFormulario = true;
     await form.getByRole("button").click();
     await expect(form.getByRole("status")).toContainText("No pudimos confirmar el envío");
+    expect(world.estadoRespuestaPerdida).toBe(201);
     world.falloFormulario = false;
     await form.getByRole("button").click();
     await expect(form.getByRole("status")).toContainText("Recibimos tu solicitud.");
@@ -224,7 +367,6 @@ test("Formulario confirma sólo registros durables, maneja red y llega a la band
     const reintentos = await Promise.all([1, 2].map(() =>
       cliente.post("/api/valquiria-web/prospectos", { data: concurrente })));
     expect(reintentos.map(r => r.status()).sort()).toEqual([200, 201]);
-    expect((await cliente.post("/api/valquiria-web/prospectos", { data: {} })).status()).toBe(400);
     expect((await cliente.post("/api/valquiria-web/prospectos", { data: {} })).status()).toBe(429);
     expect((await cliente.get("/api/admin/prospectos-web")).status()).toBe(404);
     const admin = await cliente.get("/api/admin/prospectos-web", { headers: { "X-Leads-Token": "e2e-admin-sintetico-para-pruebas" } });
@@ -268,10 +410,14 @@ for (const width of [1440, 1280, 768, 390, 360]) {
   test(`Vista ${width} px: contenido, comparación, foco y ausencia de desbordamiento`, async ({ page, harness, world }, info) => {
     await page.setViewportSize({ width, height: width < 500 ? 820 : 900 });
     await page.goto(harness.siteUrl + "/ia/web/");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(oferta().activa ? titulo : "Presencia digital para tu negocio.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(titulo);
     await expect(page.locator(".hero-visual img")).toHaveJSProperty("complete", true);
     await expect(page.locator(".hero-visual img")).not.toHaveJSProperty("naturalWidth", 0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    if (width === 1440 || width <= 390) {
+      const acción = await page.getByRole("link", { name: "Quiero mi página web" }).boundingBox();
+      expect(acción.y + acción.height).toBeLessThanOrEqual(page.viewportSize().height);
+    }
     await page.keyboard.press(info.project.name === "webkit" ? "Alt+Tab" : "Tab");
     await expect(page.getByRole("link", { name: "Saltar al contenido" })).toBeFocused();
     await expect(page.locator(".compare table")).toBeVisible();

@@ -36,6 +36,7 @@ h3 { font-size: clamp(1.65rem, 2.3vw, 2.5rem); letter-spacing: -.045em; }
 .hero { padding: clamp(3rem, 6.3vw, 6.75rem) 0 clamp(2.8rem, 5vw, 5rem); }
 .hero-grid { display: grid; grid-template-columns: 1.04fr .96fr; align-items: center; gap: clamp(2rem, 5.75vw, 6.2rem); }
 .hero-grid > *, .section-head > *, .split > * { min-width: 0; }
+.hero h1 { font-size: clamp(3.15rem, 5.2vw, 5rem); }
 .kicker { font-size: .875rem; font-weight: 670; line-height: 1.45; letter-spacing: .105em; text-transform: uppercase; color: var(--gold); margin-bottom: 1rem; }
 .hero .kicker { display: flex; flex-wrap: wrap; gap: .25rem .85rem; align-items: center; }
 .hero .kicker span:first-child { color: var(--light); }
@@ -98,6 +99,23 @@ figure figcaption { padding: .65rem 0 .9rem; color: var(--muted); font-size: .87
 .compare thead th { background: #eae0cb; }
 .compare tbody th { width: 19%; font-weight: 660; }
 .mobile-label { display: none; }
+.interior { padding-block: 1.5rem clamp(3rem, 8vw, 6rem); }
+.interior h1 { font-size: clamp(2.75rem, 6vw, 5.5rem); max-width: 16ch; }
+.interior h2 { font-size: clamp(1.8rem, 4.5vw, 3rem); margin-top: 2.3rem; }
+.interior h3 { margin-top: 1.65rem; }
+.interior article, .interior section { max-width: 51rem; }
+.interior p:not(.byline), .interior li { max-width: 75ch; }
+.interior .compare { margin: 1rem 0 1.5rem; }
+.interior .compare thead th { background: #28231c; color: var(--light); }
+.interior .compare th, .interior .compare td { border-color: #74624a; overflow-wrap: anywhere; }
+.interior .compare tbody th { width: auto; }
+.interior .compare caption { color: var(--muted); }
+.interior .case-visual { margin: 1.5rem 0; }
+.interior .byline { color: var(--muted); }
+.breadcrumbs ol { display: flex; flex-wrap: wrap; gap: .15rem 1.2rem; list-style: none; padding: 0; margin: 0 0 1.75rem; }
+.breadcrumbs li { display: flex; align-items: center; min-height: 44px; font-size: .875rem; }
+.breadcrumbs a { display: inline-flex; align-items: center; min-height: 44px; color: var(--gold); }
+.breadcrumbs [aria-current="page"] { color: var(--muted); }
 .portfolio { background: #191917; }
 .portfolio .section-head p, .portfolio .wrap > p, .demo p:not(.kicker), .contact .split > div > p:not(.kicker) { color: var(--muted); }
 .showcase { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .31fr); align-items: start; gap: 1.25rem; }
@@ -115,6 +133,7 @@ figure figcaption { padding: .65rem 0 .9rem; color: var(--muted); font-size: .87
 .process h3 { font-size: 1.6rem; }
 .contract { max-width: 67rem; margin: 0; }
 .form-panel { min-width: 0; }
+.solo-lectores { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
 .form-panel form { padding: clamp(1.1rem, 2.7vw, 2rem); background: #22201b; border: 1px solid #71624e; }
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
 .fields label { display: grid; align-content: start; gap: .22rem; min-width: 0; font-weight: 560; }
@@ -143,17 +162,17 @@ figure figcaption { padding: .65rem 0 .9rem; color: var(--muted); font-size: .87
   .hero-grid, .section-head, .split, .enterprise, .scope { grid-template-columns: 1fr; }
   .hero { padding-top: 2.35rem; }
   .hero-grid { gap: 1.4rem; }
-  .hero h1 { max-width: 11ch; font-size: clamp(2.75rem, 11vw, 3.65rem); }
+  .hero h1 { max-width: 17ch; font-size: clamp(2.75rem, 10vw, 3.65rem); }
   .hero .kicker { letter-spacing: .07em; }
   .hero .actions { gap: .5rem; }
   .hero .actions .btn { padding-inline: .7rem; }
   .hero .kicker span + span { flex-basis: 100%; padding-left: 0; border: 0; }
   .process { grid-template-columns: 1fr 1fr; }
-  .compare table, .compare tbody { display: block; }
-  .compare caption { display: block; }
-  .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .compare tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: .55rem; }
-  .compare tbody th { width: 100%; grid-column: 1 / -1; background: #eae0cb; }
+  .paper .compare table, .paper .compare tbody { display: block; }
+  .paper .compare caption { display: block; }
+  .paper .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .paper .compare tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-bottom: .55rem; }
+  .paper .compare tbody th { width: 100%; grid-column: 1 / -1; background: #eae0cb; }
   .compare td { overflow-wrap: anywhere; }
   .mobile-label { color: #634620; display: block; font-weight: 650; }
   .head-inner nav .mobile-contact { display: inline-flex; color: var(--gold); font-weight: 680; }

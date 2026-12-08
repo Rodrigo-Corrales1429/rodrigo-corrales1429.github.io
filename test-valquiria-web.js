@@ -51,15 +51,24 @@ test("Paquetes, importes en centavos, ahorro y descuento desde la misma polític
   }
 });
 
-test("SSR indexable presenta OG de campaña sólo durante vigencia", () => {
-  assert.match(render(enCampaña), /<title>Diseño Web Profesional desde \$1,499/);
-  assert.match(render(enCampaña), /og-lanzamiento\.jpg/);
+test("Identidad indexable estable y oferta temporal sólo mientras está vigente", () => {
+  const vigente = render(enCampaña);
+  assert.match(vigente, /<title>Diseño de páginas web en Pachuca y México \| Valquiria/);
+  assert.match(vigente, /<h1[^>]*>Diseño y desarrollo de páginas web para negocios/);
+  assert.match(vigente, /data-fila-promoción>/);
+  assert.match(vigente, /\$1,499 MXN/);
+  assert.match(vigente, /og-servicio\.jpg/);
   assert.match(render(enCampaña), /https:\/\/valquiriainc.com\/ia\/web\//);
   const vencida = oferta({ ahora: new Date("2027-01-02"), env: {} });
   const evergreen = render(vencida);
   assert.match(evergreen, /og-servicio\.jpg/);
-  assert.doesNotMatch(evergreen, /\$1,499|\$8,000|Hasta 73%/);
+  assert.doesNotMatch(evergreen, /\$1,499|\$8,000|Hasta 73%|Sin promoción vigente|El formulario no está disponible|31 de diciembre de 2026/);
   assert.match(evergreen, /\$29,900/);
+  assert.match(evergreen, /data-tipo-precio>Tarifa regular de referencia/);
+  assert.match(evergreen, /data-fila-promoción hidden/);
+  const schema = html => JSON.parse(html.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+  assert.deepEqual(schema(vigente), schema(evergreen));
+  assert.doesNotMatch(JSON.stringify(schema(vigente)), /"Offer"|price/);
 });
 
 test("Preguntas sugeridas, recomendaciones y límites comerciales", () => {

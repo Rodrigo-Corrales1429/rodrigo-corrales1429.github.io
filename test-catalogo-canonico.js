@@ -314,10 +314,13 @@ test("Gate D: las exclusiones y la verificación impiden publicar código y dato
     assert.ok(config.split("\n").includes(`  - ${nombre}`), nombre);
   }
   const { verificarPublicacion } = require("./scripts/verificar-publicacion.js");
+  const { paginas } = require("./scripts/valquiria-web-paginas");
   const directorio = fs.mkdtempSync(path.join(os.tmpdir(), "vq-pages-test-"));
   try {
-    for (const [dir, nombres] of [["", ["index.html", "sitemap.xml", ".env", "server.js"]],
-      ["catalogo", ["index.html"]], ["ia/web", ["index.html"]], ["assets/js", ["catalogo-datos.js", "valquiria-web.js"]],
+    for (const [dir, nombres] of [["", ["index.html", "404.html", "robots.txt", "sitemap.xml", ".env", "server.js"]],
+      ["catalogo", ["index.html"]], ["ia/web", ["index.html"]],
+      ...paginas.map(página => [`ia/web/${página.segmento}`, ["index.html"]]),
+      ["assets/js", ["catalogo-datos.js", "valquiria-web.js", "valquiria-web-oferta.js", "valquiria-web-guia.js"]],
       ["assets/css", ["valquiria-web.css"]], ["assets/vq-web", ["isotipo-90.png", "plataforma-portada-720.jpg",
         "og-lanzamiento.jpg", "og-servicio.jpg"]], ["db", ["001.sql"]]]) {
       const p = path.join(directorio, dir);

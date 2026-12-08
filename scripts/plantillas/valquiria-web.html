@@ -8,6 +8,7 @@
 <meta http-equiv="Content-Security-Policy" content="{{CSP}}">
 <title>{{TITLE}}</title>
 <meta name="description" content="{{DESCRIPTION}}">
+<meta name="robots" content="index,follow,max-image-preview:large">
 <link rel="canonical" href="https://valquiriainc.com/ia/web/">
 <link rel="icon" href="/favicon.ico">
 <meta property="og:type" content="website">
@@ -25,9 +26,9 @@
 <meta name="twitter:description" content="{{DESCRIPTION}}">
 <meta name="twitter:image" content="{{IMAGE}}">
 <meta name="twitter:image:alt" content="{{IMAGE_ALT}}">
-<link rel="stylesheet" href="/assets/css/valquiria-web.css">
+<link rel="stylesheet" href="/assets/css/valquiria-web.css?v=2">
 <script type="application/ld+json">{{SCHEMA}}</script>
-<script type="module" src="/assets/js/valquiria-web.js"></script>
+<script type="module" src="/assets/js/valquiria-web.js?v=2"></script>
 </head>
 <body>
 <a class="skip" href="#contenido">Saltar al contenido</a>
@@ -42,9 +43,9 @@
     <div class="wrap hero-grid">
       <div class="hero-copy">
         <p class="kicker"><span>Valquiria Web</span><span data-etiqueta>{{EYEBROW}}</span></p>
-        <h1 id="hero-title" data-concepto>{{HERO}}</h1>
-        <p class="intro">Tu negocio merece tecnología profesional. Diseñamos páginas web, catálogos digitales y soluciones empresariales con inteligencia artificial, adaptadas a tus necesidades y presupuesto.</p>
-        <div class="hero-price"><strong data-desde>{{FROM}}</strong><span>Dominio estándar y alojamiento básico incluidos durante el primer año.</span></div>
+        <h1 id="hero-title">{{HERO}}</h1>
+        <p class="intro">Desde Pachuca, Hidalgo, creamos páginas web a medida para negocios de todo México. Presenta tus servicios, publica un catálogo digital o integra un asistente de inteligencia artificial.</p>
+        <div class="hero-price"><span data-tipo-precio>{{PRICE_LABEL}}</span><strong data-desde>{{FROM}}</strong><span>Express a Corporate incluyen dominio estándar y alojamiento básico durante el primer año.</span></div>
         <p class="promo" data-promoción{{HIDDEN}}>{{PROMO}}</p>
         <div class="actions"><a class="btn primary" href="#contacto">Quiero mi página web</a><a class="btn outline" href="#paquetes">Conocer paquetes</a></div>
         <a class="text-link" href="#asesor-demo">Probar nuestro asistente IA</a>
@@ -55,7 +56,7 @@
         <a href="#portafolio" aria-label="Conocer la plataforma de Valquiria Inc.">
           <picture>
             <source media="(max-width: 47rem)" srcset="/assets/vq-web/plataforma-portada-720.jpg">
-            <img src="/assets/vq-web/plataforma-escritorio.jpg" width="1440" height="900" alt="Portada de Valquiria Inc. con su escena de manufactura tridimensional">
+            <img src="/assets/vq-web/plataforma-escritorio.jpg" width="1440" height="900" fetchpriority="high" alt="Portada de Valquiria Inc. con su escena de manufactura tridimensional">
           </picture>
         </a>
         <figcaption>Desarrollo propio · Plataforma Valquiria Inc.</figcaption>
@@ -70,6 +71,7 @@
         <p>Desde una primera presencia profesional hasta una plataforma corporativa con atención asistida por IA. Todos los importes están en pesos mexicanos.</p>
       </div>
       <div class="plans">{{PLANS}}</div>
+      <div class="scope"><h3>Qué incluye una página profesional</h3><div><p>Express reúne servicios, horarios, ubicación y WhatsApp en una página adaptable a celulares. Professional añade una galería, un formulario y espacio para explicar tus servicios. Business incorpora un catálogo de hasta 30 fichas y Corporate integra un asistente dentro del alcance acordado.</p><p>Para cotizar, comparte lo que quieres que haga el sitio, los materiales que ya tienes y cualquier integración que necesites. La propuesta define entregables, calendario y condiciones de renovación antes de contratar.</p></div></div>
       <div class="scope"><h3>Alcance de Corporate</h3><div><p>{{EXTERNAL}}</p><p>El comercio electrónico transaccional, los carritos inteligentes con ejecución de acciones, las pasarelas de pago, los agentes autónomos avanzados, el CRM personalizado, los sistemas administrativos, la automatización compleja y las visualizaciones 3D avanzadas se cotizan por separado.</p></div></div>
       {{ENTERPRISE}}
       <section class="compare" aria-labelledby="comparar-title">
@@ -117,11 +119,25 @@
     </div>
   </section>
 
+  <section class="section" id="soluciones" aria-labelledby="soluciones-title">
+    <div class="wrap split">
+      <div><h2 id="soluciones-title">Explora un sitio para tu negocio</h2></div>
+      <ul class="prompt-list">
+        <li><a href="/ia/web/pachuca/">Diseño web en Pachuca e Hidalgo</a></li>
+        <li><a href="/ia/web/paginas-web-con-ia/">Páginas web con asistente de IA</a></li>
+        <li><a href="/ia/web/catalogos-digitales/">Catálogos digitales para productos y servicios</a></li>
+        <li><a href="/ia/web/dentistas/">Páginas web para consultorios dentales</a></li>
+        <li><a href="/ia/web/caso-valquiria/">Caso de desarrollo de Valquiria Inc.</a></li>
+        <li><a href="/ia/web/guias/">Guías para cotizar una página web</a></li>
+      </ul>
+    </div>
+  </section>
+
   <section class="section contact" id="contacto" aria-labelledby="contact-title">
     <div class="wrap split">
       <div><p class="kicker">Contacto comercial</p><h2 id="contact-title">Hablemos de tu proyecto.</h2><p>Cuéntanos qué hace tu negocio y qué te gustaría conseguir con tu página.</p><a class="btn outline" href="{{WHATSAPP}}">Escribir por WhatsApp</a></div>
       <div class="form-panel">
-        <p data-form-availability>El formulario no está disponible. Puedes iniciar la conversación por WhatsApp.</p>
+        <p data-form-availability role="status">Puedes solicitar una propuesta por WhatsApp.</p>
         <form id="prospecto" hidden aria-describedby="form-ayuda" method="post">
           <p id="form-ayuda">Completa los campos para solicitar una propuesta. Usa un solo medio de contacto.</p>
           <div class="fields">

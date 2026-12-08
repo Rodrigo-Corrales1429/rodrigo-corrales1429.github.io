@@ -35,6 +35,7 @@
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
+const { paginas } = require("./valquiria-web-paginas");
 
 const RAIZ = path.join(__dirname, "..");
 
@@ -43,6 +44,7 @@ const PAGINAS = [
   "dental/index.html",
   "ia/index.html",
   "ia/web/index.html",
+  ...paginas.map(página => `ia/web/${página.segmento}index.html`),
   "3d/index.html",
   "pack/index.html",
   "llum/index.html",
